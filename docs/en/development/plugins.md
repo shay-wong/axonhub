@@ -671,7 +671,9 @@ The owner enables a plugin with a subset of `permissions` and a subset of `netwo
 
 AxonHub reads the [community plugin index](https://raw.githubusercontent.com/looplj/axonhub-plugins/main/registry.json). The index updates independently of AxonHub releases.
 
-For centralized packaging and release, submit the source under [`plugins/community/`](../../../plugins/community/) in AxonHub and bump the plugin version in `manifest.json`. After the change merges to `unstable`, AxonHub sends a `community-plugins` event to [axonhub-plugins](https://github.com/looplj/axonhub-plugins) with that commit SHA. The workflow there checks out the commit, packages new versions, creates tags and GitHub Releases, and updates the market index.
+For centralized packaging and release, submit the source under [`plugins/community/`](../../../plugins/community/) in upstream [looplj/axonhub](https://github.com/looplj/axonhub) and bump the plugin version in `manifest.json`. After the change merges to upstream `unstable`, AxonHub sends a `community-plugins` event to [axonhub-plugins](https://github.com/looplj/axonhub-plugins) with that commit SHA. The workflow there checks out the commit, packages new versions, creates tags and GitHub Releases, and updates the market index.
+
+This fork runs the community plugin tests on `beta` pushes. Publication dispatch is restricted to the upstream repository; the fork continues to read the official market index.
 
 If you maintain your plugin in a separate repository, publish the zip at an HTTPS URL, such as a GitHub Release. Compute `sha256` as 64 lowercase hex characters of the raw zip bytes:
 

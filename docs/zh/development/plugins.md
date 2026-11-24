@@ -664,7 +664,9 @@ Owner 启用插件时，授予的是 `permissions` 的子集和 `network` 的子
 
 AxonHub 读取[社区插件索引](https://raw.githubusercontent.com/looplj/axonhub-plugins/main/registry.json)。索引可以独立于 AxonHub 版本更新。
 
-需要集中打包和发版时，向 AxonHub 的 [`plugins/community/`](../../../plugins/community/) 提交源码，在 `manifest.json` 中递增插件版本。合并到 `unstable` 后，AxonHub 向 [axonhub-plugins](https://github.com/looplj/axonhub-plugins) 发送 `community-plugins` 事件，带上这个提交的 SHA。那边的 workflow 检出该提交，为新版本打包、创建 tag 和 GitHub Release，并更新市场索引。
+需要集中打包和发版时，向上游 [looplj/axonhub](https://github.com/looplj/axonhub) 的 [`plugins/community/`](../../../plugins/community/) 提交源码，在 `manifest.json` 中递增插件版本。合并到上游 `unstable` 后，AxonHub 向 [axonhub-plugins](https://github.com/looplj/axonhub-plugins) 发送 `community-plugins` 事件，带上这个提交的 SHA。那边的 workflow 检出该提交，为新版本打包、创建 tag 和 GitHub Release，并更新市场索引。
+
+本 fork 在 `beta` 推送时执行社区插件测试，发布事件限定由上游仓库触发；fork 继续读取官方市场索引。
 
 如果插件在独立仓库维护，把 zip 发布到 HTTPS 地址，例如 GitHub Release。对 zip 原始字节计算 `sha256`，使用 64 位小写十六进制：
 
