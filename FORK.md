@@ -19,10 +19,11 @@
 
 - Fork 分支：`beta`
 - Upstream 默认分支：`unstable`
-- 本次 upstream merge 的 fork parent：`99faa95e3a851ad1bb072d6ef60405a7420c4287`
-- 本次 upstream merge 的 upstream parent，也是本文比较基线：`022335d36cb11edc9fb6c8b0d7b03cf822221c3b`
-- 本次 merge base：`eb020516b67bc7a755a88856d5b57547149e2450`
-- 审计范围：`git diff 022335d36..HEAD`
+- 本次 upstream merge 的 fork parent：`191789b34f9a1d586d31586597a61987e46bfb3e`
+- 本次 upstream merge 的 upstream parent，也是本文比较基线：`c5795678840ee54ecdef8f03f9741650bd8ab302`
+- 本次 merge base：`022335d36cb11edc9fb6c8b0d7b03cf822221c3b`
+- 审计范围：`git diff c57956788..HEAD`
+- 2026-11-24 合入 5 个上游提交：插件定时任务、动态 SQL、托管表与页面访问、社区插件源码及发布分发、Claude Code OAuth 模型获取，以及 Ollama 的 seed/frequency_penalty/presence_penalty 参数。保留插件授权交集、Owner 管理边界、统一 Key 发现和禁用过滤、Codex 实时目录、部署前缀及 fork 发布归属；新增 schema 重新生成，不恢复每日 Docker 构建或 Codex 风格预设。模型同步和社区插件 workflow 的进一步兼容修复紧接 merge 独立提交，无整项 fork 能力等价吸收。
 - 2026-11-23 合入 19 个上游提交：模型批量导入及参考价格同步、保存默认汇率、渠道定时禁用/恢复、URL 前缀、插件网关中间件和独立注册表、动态 Codex 客户端版本、Guardian 父请求关联、透传推理强度映射、手工 GC 事务修复、Ollama 工具终态及依赖升级。保留 Key 身份与配额禁用所有权、候选去重/重试预算、档位和上下文价格、实时 Codex 目录及原始响应/费用语义。URL 前缀的 fork 登录/更新兼容修复在合并后独立提交；已删除的快照、风格预设和每日 Docker 构建不恢复。
 - 2026-11-19 合入 5 个上游提交：渠道模型端点价格同步及缓存写入变体价格、折叠配额的多 Key 平均用量、工具参数提示词保护、Gemini 流中错误与 Grok 4.x 参数过滤。保留 fork 的档位/上下文/定时价格、统一 Key 发现及实时 Codex 目录入口；价格同步的 fork 兼容修复在合并后独立提交。每日 unstable Docker 构建及 Codex 风格预设继续保持删除，无整项 fork 能力吸收。
 - 2026-11-18 继续合入 3 个上游提交：Ollama 流按请求选择 NDJSON 解码并透出错误行；新增独立的非流式总时限、流式总时限和上游流空闲时限，支持 HTTP 与 WebSocket。保留 fork 的 transport 错误标记、终态后费用、原始诊断及会话身份；不恢复 Codex 风格预设或每日 unstable Docker 构建。沿用中英 request-processing 的超时迁移说明，无整项 fork 能力吸收。
@@ -61,7 +62,7 @@ git show --remerge-diff <merge-commit>
 - 本次 upstream parent 包含已发布 tag `v1.0.0-rc.4`（`82442778`），但源码中的 `internal/build/VERSION` 仍为 `v1.0.0-beta9`；fork 发布版本必须以 upstream 已发布 tag 为准，不能用源码常量替代发布基线。
 - Fork 发布版本来源：`.github/workflows/stable-fork-release.yml` 创建的 annotated tag；`.github/workflows/docker-publish.yml` 和 `.goreleaser.yml` 使用该完整 tag 构建制品。
 - 所有 fork release 必须使用 `<upstream-version>-fork.<N>`。upstream 版本变化时从 `fork.1` 开始；同一 upstream 版本后续发布递增 `N`。
-- 2026-11-23 核对双方远端 tags，最近 fork tag 为 `v1.0.0-rc.4-fork.3`；upstream 发布基线仍为 `v1.0.0-rc.4`，因此下一个规范化 fork 版本为 `v1.0.0-rc.4-fork.4`，发布前仍须重新确认该 tag 未被占用。本次不修改版本文件、不发布。
+- 2026-11-24 核对双方远端 tags，最近 fork tag 为 `v1.0.0-rc.4-fork.4`；upstream 发布基线仍为 `v1.0.0-rc.4`，因此下一个规范化 fork 版本为 `v1.0.0-rc.4-fork.5`，发布前仍须重新确认该 tag 未被占用。本次不修改版本文件、不发布。
 
 ## 长期保留
 
