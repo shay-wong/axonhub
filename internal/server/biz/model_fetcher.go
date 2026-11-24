@@ -456,6 +456,9 @@ func (f *ModelFetcher) fetchModels(ctx context.Context, input FetchModelsInput, 
 		savedChannel = ch
 		if ch.Type == channel.TypeClaudecode && len(apiKeys) == 0 &&
 			ch.Credentials.IsOAuth() && fetchModelsInputMatchesChannel(input, ch) {
+			if len(ch.Credentials.GetEnabledCredentialRefs(ch.DisabledAPIKeys)) == 0 {
+				return claudeCodePreset(catalogNoCredentials), nil
+			}
 			return f.claudeCodeCatalog(ctx, input, "", ch, mode), nil
 		}
 
@@ -524,21 +527,29 @@ func (f *ModelFetcher) fetchModels(ctx context.Context, input FetchModelsInput, 
 	}
 	if len(apiKeys) > 1 {
 		var lastError string
+		var lastFallback *FetchModelsResult
 		for _, apiKey := range apiKeys {
 			singleKeyInput := input
 			singleKeyInput.APIKey = lo.ToPtr(apiKey)
 			singleKeyInput.APIKeys = nil
 
-			result, err := f.FetchModels(ctx, singleKeyInput)
+			result, err := f.fetchModels(ctx, singleKeyInput, mode)
 			if err != nil {
 				return nil, err
 			}
 			if result.Error == nil {
-				return result, nil
+				if !result.Fallback {
+					return result, nil
+				}
+				lastFallback = result
+				continue
 			}
 			lastError = *result.Error
 		}
 
+		if lastFallback != nil {
+			return lastFallback, nil
+		}
 		return &FetchModelsResult{
 			Models: []ModelIdentify{},
 			Error:  lo.ToPtr(fmt.Sprintf("failed to fetch models with %d API keys; last error: %s", len(apiKeys), lastError)),
