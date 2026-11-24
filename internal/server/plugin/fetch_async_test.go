@@ -87,8 +87,9 @@ func TestFetchAsyncDoesNotLeakIntoNextCall(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	gate.setHold("/v1/check", make(chan struct{}))
+	entered := make(chan struct{})
 	gate.mu.Lock()
-	gate.entered = make(chan struct{})
+	gate.entered = entered
 	gate.mu.Unlock()
 	done := make(chan error, 1)
 	req := invokeRequest(t, installed.ID, map[string]any{"op": "wait", "url": fetchExact}, map[string]any{"keep": true}, nil, 0)
@@ -97,7 +98,7 @@ func TestFetchAsyncDoesNotLeakIntoNextCall(t *testing.T) {
 		done <- err
 	}()
 	select {
-	case <-gate.entered:
+	case <-entered:
 	case <-time.After(2 * time.Second):
 		t.Fatal("fetch did not start")
 	}
@@ -110,7 +111,7 @@ func TestFetchAsyncDoesNotLeakIntoNextCall(t *testing.T) {
 	require.Equal(t, true, decodeValue(t, kept.Value).(map[string]any)["earlyKeep"])
 
 	release := make(chan struct{})
-	entered := make(chan struct{})
+	entered = make(chan struct{})
 	gate.setHold("/v1/check", release)
 	gate.mu.Lock()
 	gate.entered = entered
