@@ -21,7 +21,21 @@ import { GMTTimeZoneOptions } from '@/features/system/data/timezones';
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const;
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const MINUTES = Array.from({ length: 60 }, (_, i) => i);
-const priceItemCodes = ['prompt_tokens', 'completion_tokens', 'prompt_cached_tokens', 'prompt_write_cached_tokens'] as const;
+const priceItemCodes = [
+  'prompt_tokens',
+  'completion_tokens',
+  'prompt_cached_tokens',
+  'prompt_write_cached_tokens',
+  'realtime_input_text_tokens',
+  'realtime_input_audio_tokens',
+  'realtime_output_text_tokens',
+  'realtime_output_audio_tokens',
+  'realtime_input_image_tokens',
+  'realtime_cached_input_text_tokens',
+  'realtime_cached_input_audio_tokens',
+  'realtime_translation_audio_samples',
+  'realtime_cached_input_image_tokens',
+] as const;
 const promptWriteCacheVariantCodes = ['five_min', 'one_hour'] as const;
 type ScheduleFormValues = PriceFormData;
 type Schedule = NonNullable<ScheduleFormValues['prices'][number]['price']['schedule']>;

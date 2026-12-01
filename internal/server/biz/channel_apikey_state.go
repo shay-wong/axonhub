@@ -220,7 +220,7 @@ func (st *apiKeySelectionState) isServing(ch *Channel) bool {
 // key has been removed from the channel, and moves forward through the full key
 // array (wrapping around) skipping disabled keys.
 func (st *apiKeySelectionState) selectFixedKey(ch *Channel) string {
-	all := ch.Credentials.GetAllAPIKeys()
+	all := ch.Credentials.GetAllCredentialRefs()
 	if len(all) == 0 {
 		return ""
 	}
@@ -261,7 +261,7 @@ func (st *apiKeySelectionState) selectFixedKey(ch *Channel) string {
 // Only the provider built from the currently served snapshot moves the cursor;
 // see isServing.
 func (st *apiKeySelectionState) selectRoundRobinSuccessKey(ch *Channel) string {
-	all := ch.Credentials.GetAllAPIKeys()
+	all := ch.Credentials.GetAllCredentialRefs()
 	if len(all) == 0 {
 		return ""
 	}
@@ -332,7 +332,7 @@ func (svc *ChannelService) onAPIKeySuccess(channelID int, apiKey string) {
 		return
 	}
 
-	all := ch.Credentials.GetAllAPIKeys()
+	all := ch.Credentials.GetAllCredentialRefs()
 	if len(all) == 0 {
 		state.rrSuccessCount = 0
 

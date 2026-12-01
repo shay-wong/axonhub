@@ -12,7 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -461,21 +462,20 @@ func TestCodexOutbound_WebSocketTransportKeepsContinuationFields(t *testing.T) {
 
 func TestCodexOutbound_WebSocketExecutorSendsCanonicalSessionHeader(t *testing.T) {
 	ctx := context.Background()
-	upgrader := websocket.Upgrader{}
 	capturedHeaders := make(chan http.Header, 1)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		capturedHeaders <- r.Header.Clone()
 
-		conn, err := upgrader.Upgrade(w, r, nil)
+		conn, err := websocket.Accept(w, r, nil)
 		require.NoError(t, err)
-		defer conn.Close()
+		defer conn.CloseNow()
 
 		var payload map[string]any
-		require.NoError(t, conn.ReadJSON(&payload))
+		require.NoError(t, wsjson.Read(r.Context(), conn, &payload))
 		require.Equal(t, "response.create", payload["type"])
 
-		require.NoError(t, conn.WriteJSON(map[string]any{
+		require.NoError(t, wsjson.Write(r.Context(), conn, map[string]any{
 			"type": "response.completed",
 			"response": map[string]any{
 				"id":         "resp_wire_session",

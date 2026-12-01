@@ -106,6 +106,7 @@ type ChannelEndpoint {
   path: String
   baseURL: String
   transport: String
+  handshakeTimeoutMs: Int
 }
 
 input ChannelEndpointInput {
@@ -113,6 +114,7 @@ input ChannelEndpointInput {
   path: String
   baseURL: String
   transport: String
+  handshakeTimeoutMs: Int
 }
 
 input SaveChannelEndpointsInput {
@@ -198,7 +200,26 @@ input ChannelProviderQuotaSettingsInput {
   ollama: OllamaQuotaSettingsInput
 }
 
+type ChannelRealtimeConfig {
+  enabled: Boolean!
+  protocol: String!
+  baseURL: String!
+  path: String!
+  handshakeTimeoutMs: Int
+  clientEventsPerSecond: Int
+}
+
+input ChannelRealtimeConfigInput {
+  enabled: Boolean!
+  protocol: String!
+  baseURL: String!
+  path: String!
+  handshakeTimeoutMs: Int
+  clientEventsPerSecond: Int
+}
+
 type ChannelSettings {
+  realtime: ChannelRealtimeConfig
   extraModelPrefix: String
   modelMappings: [ModelMapping!]
   autoTrimedModelPrefixes: [String!]
@@ -212,6 +233,7 @@ type ChannelSettings {
   passThroughUserAgent: Boolean
   passThroughBody: Boolean
   syncModelPrices: Boolean
+  preferResponsesWebSocket: Boolean
   rateLimit: ChannelRateLimit
   retryableStatusCodes: [Int!]
   retryableErrorPatterns: [RetryableErrorPattern!]
@@ -325,6 +347,7 @@ input ModelMappingInput {
 }
 
 input ChannelSettingsInput {
+  realtime: ChannelRealtimeConfigInput
   extraModelPrefix: String
   modelMappings: [ModelMappingInput!]
   autoTrimedModelPrefixes: [String!]
@@ -338,6 +361,7 @@ input ChannelSettingsInput {
   passThroughUserAgent: Boolean
   passThroughBody: Boolean
   syncModelPrices: Boolean
+  preferResponsesWebSocket: Boolean
   rateLimit: ChannelRateLimitInput
   retryableStatusCodes: [Int!]
   retryableErrorPatterns: [RetryableErrorPatternInput!]
@@ -357,6 +381,7 @@ input ChannelSettingsInput {
 # instead of updateChannel's settings input when only some settings change.
 input UpdateChannelSettingsInput {
   retryPerAPIKey: Boolean
+  realtime: ChannelRealtimeConfigInput
   extraModelPrefix: String
   modelMappings: [ModelMappingInput!]
   autoTrimedModelPrefixes: [String!]
@@ -370,6 +395,7 @@ input UpdateChannelSettingsInput {
   passThroughUserAgent: Boolean
   passThroughBody: Boolean
   syncModelPrices: Boolean
+  preferResponsesWebSocket: Boolean
   rateLimit: ChannelRateLimitInput
   retryableStatusCodes: [Int!]
   retryableErrorPatterns: [RetryableErrorPatternInput!]
@@ -402,6 +428,7 @@ type ChannelCredentials {
   apiKeys: [String!]
   apiKeyConfigs: [ChannelAPIKeyConfig!]
   vertexApiKeys: [VertexAPIKey!]
+  vertexServiceAccounts: [GCPCredential!]
   gcp: GCPCredential
   oauth: OAuthCredentials
 }
@@ -443,6 +470,7 @@ type VertexAPIKey {
 }
 
 type GCPCredential {
+  credentialRef: String!
   region: String!
   projectID: String!
   jsonData: String!
@@ -453,6 +481,7 @@ input ChannelCredentialsInput {
   apiKeys: [String!]
   apiKeyConfigs: [ChannelAPIKeyConfigInput!]
   vertexApiKeys: [VertexAPIKeyInput!]
+  vertexServiceAccounts: [GCPCredentialInput!]
   gcp: GCPCredentialInput
   oauth: OAuthCredentialsInput
   managementApiKey: String

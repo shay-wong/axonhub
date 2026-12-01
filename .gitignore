@@ -170,6 +170,7 @@ config.schema.json
 *.db-wal
 .agent/summary
 .agents/summary
+/.agents/local/
 .factory
 .omo/
 .omc/

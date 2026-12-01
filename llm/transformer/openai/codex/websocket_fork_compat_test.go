@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/coder/websocket"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
@@ -18,21 +18,20 @@ import (
 )
 
 func TestCodexWebSocketLaneCanonicalSessionForkCompatibility(t *testing.T) {
-	upgrader := websocket.Upgrader{}
 	captured := make(chan http.Header, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		captured <- r.Header.Clone()
-		conn, err := upgrader.Upgrade(w, r, nil)
+		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			t.Error(err)
 			return
 		}
-		defer conn.Close()
-		if _, _, err := conn.ReadMessage(); err != nil {
+		defer conn.CloseNow()
+		if _, _, err := conn.Read(r.Context()); err != nil {
 			t.Error(err)
 			return
 		}
-		if err := conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"resp_lane","status":"completed","output":[]}}`)); err != nil {
+		if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"response.completed","response":{"id":"resp_lane","status":"completed","output":[]}}`)); err != nil {
 			t.Error(err)
 		}
 	}))
