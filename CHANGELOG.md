@@ -73,6 +73,7 @@
 
 ### Fixed
 
+- Plugin tasks can read system analytics through explicit installation grants while preserving user/grant intersections for pages and denying revoked or unrelated permissions.
 - Vertex service accounts participate in weighted credential selection, recovery and retry exclusion alongside API keys. Key Management keeps both lists and counts consistent, and exhausted selectors return no usable credential.
 - Claude Code model discovery skips disabled saved OAuth credentials and continues to the next key after a preset fallback. Manual and scheduled synchronization preserve existing models instead of accidentally consuming the interactive catalog.
 - Dashboard analytics no longer rescan the full usage history for every widget: request, cost, and token widgets share one grouped query, expensive 30-day aggregates are cached, SQLite uses window functions instead of correlated `MAX(id)` scans, and off-screen sections load only when they approach the viewport.

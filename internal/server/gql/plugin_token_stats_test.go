@@ -2,6 +2,8 @@ package gql
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -139,4 +141,55 @@ func TestPluginDashboardDoesNotExportAuthority(t *testing.T) {
 	require.NoError(t, err)
 	_, err = resolver.TokenStats(empty)
 	require.Error(t, err)
+}
+
+func TestPluginTaskDashboardUsesInstallationGrant(t *testing.T) {
+	fx := newPluginEndpointFixture(t, "plugin_task_dashboard")
+	project := fx.db.Project.Query().OnlyX(fx.setupCtx)
+	req := fx.db.Request.Create().SetProjectID(project.ID).SetModelID("test-model").SetRequestBody([]byte(`{}`)).SetStream(false).SetStatus(request.StatusCompleted).SaveX(fx.setupCtx)
+	fx.db.UsageLog.Create().SetRequestID(req.ID).SetProjectID(project.ID).SetModelID("test-model").SetPromptTokens(123).SetCompletionTokens(0).SetTotalTokens(123).SaveX(fx.setupCtx)
+	pack := zipPluginTaskFixture(t, map[string]string{
+		"manifest.json": `{
+  "schemaVersion": 1, "id": "acme.task-dashboard", "name": "Dashboard", "version": "1.0.0",
+  "axonhubVersion": "^1.0.0", "pluginApiVersion": 1, "permissions": ["read_dashboard"],
+  "tasks": {"report": {"schedule": {"cron": "0 2 * * *"}}}
+}`,
+		"plugin.js": `export function onTask(ctx) {
+  const tokens = ctx.graphql("{ tokenStats { totalInputTokensToday } }");
+  const analytics = ctx.graphql("{ analyticsOverview { totalInputTokens totalRequests } }");
+  const requests = ctx.graphql("{ requests(first: 1) { edges { node { id } } } }");
+  const user = ctx.graphql("{ me { id } }");
+  ctx.kv.set("result", JSON.stringify({tokens, analytics, requests, user}));
+}`,
+	})
+	installed, err := fx.manager.Install(fx.setupCtx, pack, nil, nil)
+	require.NoError(t, err)
+	run := fmt.Sprintf(`mutation { runPluginTask(id:"gid://axonhub/Plugin/%d", key:"report") { status } }`, installed.Plugin.ID)
+	for _, granted := range []bool{false, true, false} {
+		var grants []string
+		if granted {
+			grants = []string{"read_dashboard"}
+		}
+		require.NoError(t, fx.manager.Enable(fx.setupCtx, installed.Plugin.ID, grants, nil))
+		_, payload, raw := fx.postAdmin(fx.ownerToken, run)
+		require.NotContains(t, payload, "errors", raw)
+		require.Contains(t, raw, `"status":"succeeded"`)
+		value, err := fx.manager.KVGet(fx.setupCtx, installed.Plugin.PluginID, installed.Plugin.ID, "", "result")
+		require.NoError(t, err)
+		require.NotNil(t, value)
+		var result map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal([]byte(value.Value), &result))
+		if granted {
+			require.NotContains(t, string(result["tokens"]), `"errors"`)
+			require.Contains(t, string(result["tokens"]), `"totalInputTokensToday":123`)
+			require.NotContains(t, string(result["analytics"]), `"errors"`)
+			require.Contains(t, string(result["analytics"]), `"totalInputTokens":123`)
+			require.Contains(t, string(result["analytics"]), `"totalRequests":1`)
+		} else {
+			require.Contains(t, string(result["tokens"]), `"errors"`)
+			require.Contains(t, string(result["analytics"]), `"errors"`)
+		}
+		require.Contains(t, string(result["requests"]), `"errors"`, "dashboard grant cannot authorize raw requests")
+		require.Contains(t, string(result["user"]), `"errors"`, "manual task cannot borrow the triggering owner")
+	}
 }

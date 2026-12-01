@@ -121,7 +121,12 @@ func HasSystemScope(ctx context.Context, requiredScope scopes.ScopeSlug) bool {
 	switch p.Type {
 	case PrincipalTypeSystem, PrincipalTypeTest:
 		return true
-	case PrincipalTypeUser, PrincipalTypePlugin:
+	case PrincipalTypePlugin:
+		if p.UserID == nil {
+			return identity.PluginInstallationGranted(ctx, string(requiredScope))
+		}
+		fallthrough
+	case PrincipalTypeUser:
 		user, exists := contexts.GetUser(ctx)
 		return exists && scopes.EffectiveSystemScope(ctx, user, requiredScope)
 	case PrincipalTypeAPIKey, PrincipalTypeUnknown:

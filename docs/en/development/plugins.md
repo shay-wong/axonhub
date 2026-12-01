@@ -349,6 +349,8 @@ Upgrade every replica before installing a plugin that declares `tasks`.
 
 `ctx.graphql(query, variables?, { operationName }?)` returns the GraphQL response with `data` and `errors`. It supports queries and mutations under the installation's existing grants. A manual trigger uses the same installation identity as a scheduled trigger. Operations that require a signed-in user still require one.
 
+System analytics queries in tasks also require the installation's explicit `read_dashboard` grant. Manual tasks do not inherit the triggering Owner's permissions, and revoking the grant blocks subsequent analytics calls.
+
 For catalog comparisons, `channels` exposes `supportedModels`, and `models` exposes `catalogAliases` and `catalogPrices`. `modelCatalogOffers(providers, first, after, refresh)` reads the site's configured catalog with the `read_channels` grant. Use `refresh: true` on the first page to fetch the upstream catalog. Continue with `nextCursor` and omit `refresh` on subsequent pages. Cursors remain valid across refreshes and replicas that serve the same catalog source and content. Restart pagination when either changes. Check `source` to distinguish `upstream` from `fallback`.
 
 `ctx.ui.setBadge(target, badge)` sets a badge on the installation's own declared page or top-bar action. A badge accepts a positive `count`, `dot: true`, and an optional `tone` of `accent`, `warning`, or `danger`. Use `null` to clear it. The badge is stored when the call succeeds, and the host refreshes badges even while the plugin page is closed.

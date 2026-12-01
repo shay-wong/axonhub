@@ -340,6 +340,8 @@ export function onTask(ctx, run) {
 
 `ctx.graphql(query, variables?, { operationName }?)` 返回包含 `data` 和 `errors` 的 GraphQL 响应。查询和 mutation 都使用本次安装已有的授权。手动触发和定时触发使用同一插件身份。要求登录用户的操作仍须具备用户身份。
 
+任务中的系统统计查询同样要求安装时明确授予 `read_dashboard`。手动任务不继承触发者的 Owner 权限，撤权后，后续统计调用会被拒绝。
+
 比较目录时，`channels` 提供 `supportedModels`，`models` 提供 `catalogAliases` 和 `catalogPrices`。授权 `read_channels` 后，可用 `modelCatalogOffers(providers, first, after, refresh)` 查询站点配置的目录。第一页传 `refresh: true` 可以重新拉取上游，后续页传回 `nextCursor` 并省略 `refresh`。目录来源和内容相同时，刷新或切换副本后仍可继续翻页。任一变化时，从第一页重新查询。`source` 返回 `upstream` 或 `fallback`。
 
 `ctx.ui.setBadge(target, badge)` 为本次安装声明的页面或顶部动作设置角标。可以传正整数 `count` 或 `dot: true`，以及可选的 `tone`（`accent`、`warning`、`danger`）。传 `null` 清除。调用成功时保存角标，插件页面关闭时宿主也会刷新状态。
