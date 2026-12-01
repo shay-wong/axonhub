@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import ts from 'typescript';
+import { loadChannelSchema } from './load-channel-schema.mjs';
 import {
   collectPriceFormValidationIssues,
   mapPriceFormDataToSaveInput,
@@ -27,16 +26,6 @@ const tieredItem = (itemCode, mode, bounds) => ({
     },
   },
 });
-
-async function loadPricingSchemas() {
-  const schemaSource = readFileSync(new URL('./schema.ts', import.meta.url), 'utf8')
-    .replace("'zod'", JSON.stringify(import.meta.resolve('zod')))
-    .replace("'@/gql/pagination'", JSON.stringify(new URL('../../../gql/pagination.ts', import.meta.url).href));
-  const schemaJS = ts.transpileModule(schemaSource, {
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2023 },
-  }).outputText;
-  return import(`data:text/javascript;base64,${Buffer.from(schemaJS).toString('base64')}`);
-}
 
 test('preserves service-tier prices through query, form, and mutation mapping', () => {
   const serverPrices = [
@@ -469,7 +458,7 @@ test('rejects non-positive and non-increasing tier bounds in base and service-ti
 
 test('round-trips context prices in base, service tiers, schedules, and cache variants through JSON and form edits', async () => {
   // Exercise the actual API/JSON-import parser, including its pricing-mode enum.
-  const { channelModelPriceSchema, saveChannelModelPriceInputSchema } = await loadPricingSchemas();
+  const { channelModelPriceSchema, saveChannelModelPriceInputSchema } = await loadChannelSchema();
   const contextItem = {
     ...tieredItem('prompt_write_cached_tokens', 'usage_context', [272000]),
     promptWriteCacheVariants: [
@@ -527,7 +516,7 @@ test('round-trips context prices in base, service tiers, schedules, and cache va
 });
 
 test('round-trips variant-only cache pricing in base, service tiers, and schedules', async () => {
-  const { channelModelPriceSchema, saveChannelModelPriceInputSchema } = await loadPricingSchemas();
+  const { channelModelPriceSchema, saveChannelModelPriceInputSchema } = await loadChannelSchema();
   for (const mode of ['', null, undefined]) {
     const item = {
       itemCode: 'prompt_write_cached_tokens',
@@ -672,4 +661,31 @@ test('validates context tiers inside scheduled cache variants and service-tier o
     issues.slice(1).map((issue) => issue.path.at(-1)),
     ['pricePerUnit', 'upTo']
   );
+});
+
+test('round-trips Realtime modality codes alongside service tiers and scheduled prices', async () => {
+  const { channelModelPriceSchema, saveChannelModelPriceInputSchema, priceItemCodeSchema } = await loadChannelSchema();
+  const realtimeCodes = priceItemCodeSchema.options.filter((code) => code.startsWith('realtime_'));
+  assert.equal(realtimeCodes.length, 9);
+  const items = realtimeCodes.map((code) => usageItem(code, '1.25'));
+  const source = channelModelPriceSchema.parse({
+    id: 'realtime-price',
+    modelID: 'gpt-realtime',
+    price: {
+      items,
+      serviceTierPrices: [{ serviceTier: 'priority', items }],
+      schedule: {
+        timezone: 'UTC',
+        overrides: [{ name: 'Night', priority: 1, when: { dailyTime: { start: '00:00', end: '06:00' } }, items }],
+      },
+    },
+  });
+  const form = mapServerPricesToFormData([source]);
+  assert.deepEqual(collectPriceFormValidationIssues(form), []);
+  const [saved] = mapPriceFormDataToSaveInput(form);
+  const parsed = saveChannelModelPriceInputSchema.parse(JSON.parse(JSON.stringify(saved)));
+  for (const mappedItems of [parsed.price.items, parsed.price.serviceTierPrices[0].items, parsed.price.schedule.overrides[0].items]) {
+    assert.deepEqual(mappedItems.map((item) => item.itemCode), realtimeCodes);
+    assert.ok(mappedItems.every((item) => item.pricing.usagePerUnit === '1.25'));
+  }
 });

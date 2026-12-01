@@ -404,7 +404,7 @@ func hasPositivePricing(p Pricing) bool {
 		return p.FlatFee != nil && p.FlatFee.IsPositive()
 	case PricingModeUsagePerUnit:
 		return p.UsagePerUnit != nil && p.UsagePerUnit.IsPositive()
-	case PricingModeTiered, PricingModeVolume:
+	case PricingModeTiered, PricingModeVolume, PricingModeContext:
 		if p.UsageTiered == nil || len(p.UsageTiered.Tiers) == 0 {
 			return false
 		}

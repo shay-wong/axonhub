@@ -209,3 +209,32 @@ func TestComputeUsageCostKeepsHTTPBillingWhenPriceContainsRealtimeItems(t *testi
 	requireCostItem(t, items, objects.PriceItemCodeUsage, 100, "0.0001")
 	requireCostItem(t, items, objects.PriceItemCodeCompletion, 20, "0.00004")
 }
+
+func TestComputeRealtimeUsageCostContext(t *testing.T) {
+	threshold := int64(1000)
+	contextPricing := objects.Pricing{Mode: objects.PricingModeContext, UsageTiered: &objects.TieredPricing{Tiers: []objects.PriceTier{
+		{UpTo: &threshold, PricePerUnit: decimal.NewFromInt(1)},
+		{PricePerUnit: decimal.NewFromInt(2)},
+	}}}
+	price := objects.ModelPrice{Items: []objects.ModelPriceItem{
+		{ItemCode: objects.PriceItemCodeRealtimeInputAudio, Pricing: contextPricing},
+		{ItemCode: objects.PriceItemCodeRealtimeCachedInputText, Pricing: contextPricing},
+		{ItemCode: objects.PriceItemCodeRealtimeOutputText, Pricing: contextPricing},
+	}}
+	require.NoError(t, objects.ValidateRealtimePrice(price))
+	for _, input := range []int64{1000, 1001} {
+		usage := &llm.Usage{
+			PromptTokens: input, CompletionTokens: 2000, TotalTokens: input + 2000,
+			Realtime: &llm.RealtimeUsageDetails{InputTextTokens: input - 400, InputAudioTokens: 400, CachedInputTextTokens: 200, OutputTextTokens: 2000},
+		}
+		items, total := ComputeRealtimeUsageCost(usage, price, time.Now())
+		rate := decimal.NewFromInt(1)
+		if input > threshold {
+			rate = decimal.NewFromInt(2)
+		}
+		requireCostItem(t, items, objects.PriceItemCodeRealtimeInputAudio, 400, rate.Mul(decimal.RequireFromString("0.0004")).String())
+		requireCostItem(t, items, objects.PriceItemCodeRealtimeCachedInputText, 200, rate.Mul(decimal.RequireFromString("0.0002")).String())
+		requireCostItem(t, items, objects.PriceItemCodeRealtimeOutputText, 2000, rate.Mul(decimal.RequireFromString("0.002")).String())
+		require.True(t, total.Equal(rate.Mul(decimal.RequireFromString("0.0026"))))
+	}
+}

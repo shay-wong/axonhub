@@ -114,6 +114,7 @@ git show --remerge-diff <merge-commit>
 
 ### F04 Fast/Ultrafast tier 识别、计费、价格表和展示
 
+- 2026-12-01 Realtime 价格兼容：复用 fork 的 `usage_context`，所有已配置模态按同一总 `PromptTokens`（含缓存）选择费率，再按各自计费量计算；输出量不参与选档。Realtime 保留上游严格正数校验，普通模型零价和 nullable 缓存聚合规则不变。基础、档位和 schedule 的 Realtime 价格码在表单中完整往返；代码：`internal/objects/price.go`、`internal/server/biz/cost_calc.go`；回归/定位：`git log -S'TestComputeRealtimeUsageCostContext' -- internal/server/biz/cost_calc_realtime_test.go`，以及 `internal/objects/realtime_price_test.go`、前端 model-price-form 测试。用户说明：中英 api-reference/realtime；验证 `go test ./internal/objects ./internal/server/biz -run 'Realtime.*Context|RealtimePrice|ComputeUsageCost_Realtime'`。
 - 2026-11-19 采用 `4af46665` 的可选端点价格同步；锁内合并必须保留现有 `ServiceTierPrices`，同价同步不能创建冗余版本。缓存写入仅有 5m/1h 变体时，汇总 `Pricing.mode` 在 GraphQL 读写中为 `null`，普通项和变体本身仍必须有有效 mode；表单的档位、上下文和定时价格完整往返。代码/回归：`internal/server/biz/channel_price.go`、`channel_model_sync_test.go`、`internal/server/gql/price.graphql`、`price.resolvers.go`、`price_context_test.go`、`frontend/src/features/channels/data/model-price-form.ts` 及同名测试。当前独立修复定位：`git log -S'TestVariantOnlyPriceGraphQLRoundTrip' -- internal/server/gql/price_context_test.go`；验证：渠道价格同步、GraphQL price roundtrip 和前端 pricing/form tests。用户说明见中英 cost-tracking。
 
 - 2026-11-23 采用 `0a08d6451` 保存默认汇率：使用浏览器已保存的有效默认值，未保存时回退 `7.14`，普通输入不自动修改默认值。统一价格 helper 继续以 `multiplier * exchangeRate` 同时缩放基础、服务档位和上下文价格，保留定时价格与缓存写入变体。汇率与系统显示币种独立；USD 原价可保存为 `1`，已有价格不自动改写。回归：`frontend/src/features/channels/data/model-price-exchange-rate.test.mjs`；用户说明见中英 cost-tracking 指南。

@@ -73,6 +73,7 @@
 
 ### Fixed
 
+- Realtime prices accept input-context brackets and select rates by total prompt tokens across modalities, while retaining positive-rate validation and existing ordinary-model pricing behavior.
 - Plugin tasks can read system analytics through explicit installation grants while preserving user/grant intersections for pages and denying revoked or unrelated permissions.
 - Vertex service accounts participate in weighted credential selection, recovery and retry exclusion alongside API keys. Key Management keeps both lists and counts consistent, and exhausted selectors return no usable credential.
 - Claude Code model discovery skips disabled saved OAuth credentials and continues to the next key after a preset fallback. Manual and scheduled synchronization preserve existing models instead of accidentally consuming the interactive catalog.

@@ -218,3 +218,24 @@ func TestValidateRealtimePrice(t *testing.T) {
 		require.Contains(t, err.Error(), "positive")
 	})
 }
+
+func TestValidateRealtimePriceContext(t *testing.T) {
+	threshold := int64(1000)
+	for _, lastRate := range []string{"2", "0", "-1"} {
+		t.Run(lastRate, func(t *testing.T) {
+			price := ModelPrice{Items: []ModelPriceItem{{
+				ItemCode: PriceItemCodeRealtimeInputAudio,
+				Pricing: Pricing{Mode: PricingModeContext, UsageTiered: &TieredPricing{Tiers: []PriceTier{
+					{UpTo: &threshold, PricePerUnit: decimal.NewFromInt(1)},
+					{PricePerUnit: decimal.RequireFromString(lastRate)},
+				}}},
+			}}}
+			err := ValidateRealtimePrice(price)
+			if lastRate == "2" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "positive")
+			}
+		})
+	}
+}
