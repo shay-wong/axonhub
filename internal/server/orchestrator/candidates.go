@@ -794,7 +794,7 @@ func (s *LoadBalancedSelector) selectCandidates(ctx context.Context, req *llm.Re
 		*s.effectiveRoutingPolicy = resolvedPolicy
 		traceStickyMode = resolvedPolicy.TraceStickyMode
 	}
-	if len(candidates) <= 1 {
+	if !selectAll && len(candidates) <= 1 {
 		return candidates, nil
 	}
 

@@ -17,6 +17,7 @@ import (
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/providerquotastatus"
+	"github.com/looplj/axonhub/internal/ent/request"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/internal/server/biz/provider_quota"
@@ -92,4 +93,36 @@ func TestQuotaFallbackRetainsModelsAfterChannelLimit(t *testing.T) {
 	require.Equal(t, []string{primary.APIFormat, fallback.APIFormat}, got[0].modelAPIFormats)
 	require.Equal(t, []biz.ChannelModelEntry{{ActualModel: "primary"}}, primary.Models)
 	require.Equal(t, []string{primary.APIFormat}, primary.modelAPIFormats)
+}
+
+func TestSelectAllSingleCandidateHonorsQuota(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode objects.QuotaRoutingMode
+		want int
+	}{
+		{"exhausted", objects.QuotaRoutingModeRemoveOnExhausted, 0},
+		{"ignore quota", objects.QuotaRoutingModeIgnoreQuota, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := quotaRoutingCandidate(1, tc.mode)
+			selector, gate := newQuotaRoutingSelector([]*ChannelModelsCandidate{candidate}, map[int]*biz.QuotaChannelStatus{1: quotaExhaustedStatus()}, biz.QuotaRoutingSettings{DefaultMode: objects.QuotaRoutingModeRemoveOnExhausted})
+			got, err := selector.SelectAll(t.Context(), &llm.Request{Model: "voice", RequestType: llm.RequestTypeRealtime})
+			require.NoError(t, err)
+			require.Len(t, got, tc.want)
+			require.Equal(t, 1-tc.want, gate.DroppedCount())
+		})
+	}
+}
+
+func TestSelectAllDoesNotTrackDiagnosticSelection(t *testing.T) {
+	tracker := &recordingSelectionTracker{}
+	lb := NewLoadBalancer(nil, tracker, &channelBasedStrategy{name: "test", scores: map[int]float64{1: 200, 2: 100}})
+	selector := WithLoadBalancedSelector(&staticChannelSelector{candidates: []*ChannelModelsCandidate{
+		quotaRoutingCandidate(1, ""), quotaRoutingCandidate(2, ""),
+	}}, lb, &biz.RetryPolicy{Enabled: true, MaxChannelRetries: 1})
+	got, err := selector.SelectAll(contexts.WithSource(t.Context(), request.SourceTest), &llm.Request{Model: "voice", RequestType: llm.RequestTypeRealtime})
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Empty(t, tracker.channelIDs)
 }
