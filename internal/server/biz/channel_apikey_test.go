@@ -133,7 +133,7 @@ func TestTraceStickyKeyProvider_DifferentTraces_MaySelectDifferentKeys(t *testin
 	require.Greater(t, len(selectedKeys), 1, "different traces should select different keys")
 }
 
-func TestTraceStickyKeyProvider_EmptyEnabledKeys_Panics(t *testing.T) {
+func TestTraceStickyKeyProvider_EmptyEnabledKeys_ReturnsEmpty(t *testing.T) {
 	ch := &Channel{
 		Channel: &ent.Channel{
 			Credentials: objects.ChannelCredentials{
@@ -146,9 +146,7 @@ func TestTraceStickyKeyProvider_EmptyEnabledKeys_Panics(t *testing.T) {
 	provider := NewTraceStickyKeyProvider(ch)
 	ctx := context.Background()
 
-	require.Panics(t, func() {
-		provider.Get(ctx)
-	})
+	require.Empty(t, provider.Get(ctx))
 }
 
 func TestGetAPIKeyProvider_NilChannel_ReturnsError(t *testing.T) {
@@ -431,7 +429,7 @@ func TestTraceStickyKeyProvider_EnableKey_AfterDisable(t *testing.T) {
 	require.Contains(t, allKeys, keyAfterEnable)
 }
 
-func TestTraceStickyKeyProvider_AllKeysDisabled_Panics(t *testing.T) {
+func TestTraceStickyKeyProvider_AllKeysDisabled_ReturnsEmpty(t *testing.T) {
 	ch := &Channel{
 		Channel: &ent.Channel{
 			Credentials: objects.ChannelCredentials{
@@ -444,9 +442,7 @@ func TestTraceStickyKeyProvider_AllKeysDisabled_Panics(t *testing.T) {
 	provider := NewTraceStickyKeyProvider(ch)
 	ctx := context.Background()
 
-	require.Panics(t, func() {
-		provider.Get(ctx)
-	})
+	require.Empty(t, provider.Get(ctx))
 }
 
 func TestWeightedTraceStickyKeyProvider_DistributionFollowsWeights(t *testing.T) {

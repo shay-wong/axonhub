@@ -102,6 +102,8 @@ With quota backpressure enabled, channels near their quota can be reserved until
 
 Gemini Vertex credentials pair each API key with a project and region. Editing or reordering a key preserves its existing alias and weight; keeping the last key when deleting disabled keys also keeps its project binding. Model discovery skips disabled keys, tries the next key only after failure, and stops after the first success. Project-bound discovery uses the matching key's project and region; the provider's public catalog may be used first.
 
+Vertex channels can mix API keys and service accounts. Both participate in credential selection, disable/expiry recovery and per-request failure exclusion. Service accounts use weight 100; existing API key aliases and custom weights are retained. When every credential is unavailable, selection reports no usable credential. Key Management shows service accounts separately and counts both lists without duplicating disabled service accounts as API keys.
+
 Claude Code OAuth model discovery is an interactive preview. It skips saved OAuth credentials that are disabled. With multiple keys, a preset fallback still allows the next key to be tried; if every candidate falls back, the result remains marked as a preset. Manual and scheduled synchronization preserve existing models instead of replacing them with this preview or its fallback.
 
 ### Unified key management

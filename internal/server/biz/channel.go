@@ -1548,17 +1548,23 @@ func (c *Channel) HasConfiguredAPIKeys() bool {
 }
 
 func (c *Channel) apiKeyConfigs() []objects.ChannelAPIKeyConfig {
-	if c == nil {
+	if c == nil || c.Channel == nil {
 		return nil
 	}
-	if c.cachedAPIKeyConfigs != nil {
-		return c.cachedAPIKeyConfigs
+	configs := c.cachedAPIKeyConfigs
+	if configs == nil {
+		configs = c.Credentials.GetAllAPIKeyConfigs()
 	}
-	if c.Channel == nil {
-		return nil
+	if c.Type != channel.TypeGeminiVertex || len(c.Credentials.VertexServiceAccounts) == 0 {
+		return configs
 	}
-
-	return c.Credentials.GetAllAPIKeyConfigs()
+	configs = slices.Clone(configs)
+	for _, account := range c.Credentials.VertexServiceAccounts {
+		if ref := account.CredentialRef(); ref != "" {
+			configs = append(configs, objects.ChannelAPIKeyConfig{Key: ref, Weight: 100})
+		}
+	}
+	return configs
 }
 
 func (c *Channel) HasEnabledAPIKeysAt(now time.Time) bool {

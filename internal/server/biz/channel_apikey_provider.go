@@ -105,7 +105,7 @@ func recordSelectedAPIKey(ctx context.Context, key string) {
 func (p *TraceStickyKeyProvider) Get(ctx context.Context) string {
 	enabled := apiKeyConfigKeys(availableAPIKeyConfigs(ctx, p.channel))
 	if len(enabled) == 0 {
-		panicNoEnabledAPIKey(p.channel)
+		return ""
 	}
 
 	if len(enabled) == 1 {
@@ -140,7 +140,7 @@ func (p *TraceStickyKeyProvider) Get(ctx context.Context) string {
 func (p *WeightedTraceStickyKeyProvider) Get(ctx context.Context) string {
 	enabled := availableAPIKeyConfigs(ctx, p.channel)
 	if len(enabled) == 0 {
-		panicNoEnabledAPIKey(p.channel)
+		return ""
 	}
 
 	var selectedKey string
@@ -168,7 +168,7 @@ func (p *WeightedTraceStickyKeyProvider) Get(ctx context.Context) string {
 func (p *FailoverAPIKeyProvider) Get(ctx context.Context) string {
 	enabled := availableAPIKeyConfigs(ctx, p.channel)
 	if len(enabled) == 0 {
-		panicNoEnabledAPIKey(p.channel)
+		return ""
 	}
 
 	topWeight := enabled[0].Weight
@@ -323,14 +323,6 @@ func hashAPIKey(s string) uint64 {
 	_, _ = h.Write([]byte(s))
 
 	return h.Sum64()
-}
-
-func panicNoEnabledAPIKey(ch *Channel) {
-	if ch == nil {
-		panic("no enabled api key configured")
-	}
-
-	panic("no enabled api key configured for channel " + ch.Name)
 }
 
 func logSelectedAPIKey(ctx context.Context, message string, channel *Channel, key string, fields ...log.Field) {

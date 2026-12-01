@@ -49,3 +49,12 @@ test('management keeps configured identities and disabled-only OAuth credentials
     ['team-key']
   );
 });
+
+
+test('disabled Vertex service accounts remain in their own table instead of becoming API key rows', () => {
+  const rows = getManagedAPIKeyRows(['plain-key'], [
+    { key: 'vertex-sa:account', disabledAt: '2026-12-01', errorCode: 401 },
+    { key: '__oauth__', disabledAt: '2026-12-01', errorCode: 401 },
+  ], Date.parse('2026-12-01T00:00:00Z'));
+  assert.deepEqual(rows.map((row) => row.key), ['plain-key', '__oauth__']);
+});

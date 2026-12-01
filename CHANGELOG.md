@@ -73,6 +73,7 @@
 
 ### Fixed
 
+- Vertex service accounts participate in weighted credential selection, recovery and retry exclusion alongside API keys. Key Management keeps both lists and counts consistent, and exhausted selectors return no usable credential.
 - Claude Code model discovery skips disabled saved OAuth credentials and continues to the next key after a preset fallback. Manual and scheduled synchronization preserve existing models instead of accidentally consuming the interactive catalog.
 - Dashboard analytics no longer rescan the full usage history for every widget: request, cost, and token widgets share one grouped query, expensive 30-day aggregates are cached, SQLite uses window functions instead of correlated `MAX(id)` scans, and off-screen sections load only when they approach the viewport.
 - PostgreSQL fastest-model and fastest-channel resolver rankings use `DISTINCT ON` to select each request's latest successful execution before aggregation; SQLite retains the `ROW_NUMBER` path. `modelPerformanceStats` keeps `ROW_NUMBER` because `DISTINCT ON` measured a 5% regression without the covering index (not yet approved).

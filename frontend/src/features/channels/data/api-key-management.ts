@@ -18,7 +18,7 @@ export function getManagementConfiguredKeys(credentials: ChannelCredentials | nu
 
 export function getManagedAPIKeyRows(keys: string[], disabledKeys: DisabledAPIKey[], nowMs: number) {
   const disabled = new Map(
-    disabledKeys.flatMap((key) => {
+    disabledKeys.filter((key) => !key.key.startsWith('vertex-sa:')).flatMap((key) => {
       const disableStatus = getActiveDisabledAPIKeyStatus(key.disabledUntil, nowMs);
       return disableStatus ? [[key.key, { ...key, disableStatus }] as const] : [];
     })

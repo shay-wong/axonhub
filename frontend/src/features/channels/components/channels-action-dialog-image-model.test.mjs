@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
+import { loadChannelSchema } from '../data/load-channel-schema.mjs';
 
 const source = readFileSync(new URL('./channels-action-dialog.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('dialog.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -23,17 +23,7 @@ const patch = new Function('derivedChannelType', 'values', `
 const mergeSource = readFileSync(new URL('../utils/merge.ts', import.meta.url), 'utf8');
 const { outputText } = ts.transpileModule(mergeSource, { compilerOptions: { module: ts.ModuleKind.ESNext } });
 const { mergeChannelSettingsForUpdate } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
-const require = createRequire(import.meta.url);
-function loadSchema(path, imports = {}) {
-  const { outputText } = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2023 },
-  });
-  const exports = {};
-  new Function('exports', 'require', outputText)(exports, (name) => imports[name] ?? require(name));
-  return exports;
-}
-const pagination = loadSchema('../../../gql/pagination.ts');
-const { channelSettingsSchema } = loadSchema('../data/schema.ts', { '@/gql/pagination': pagination });
+const { channelSettingsSchema } = await loadChannelSchema();
 
 test('channel create/edit no longer write a per-channel image model override', () => {
   for (const codexImageMainModel of [undefined, null, '', '  ', 'gpt-custom']) {

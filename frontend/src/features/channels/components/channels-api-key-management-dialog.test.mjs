@@ -2,18 +2,24 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import * as management from '../data/api-key-management.ts';
+import * as credentials from '../data/channel-input.ts';
+import * as display from '../data/api-key-display.ts';
+import * as disableStatus from '../data/disabled-api-key-status.ts';
 
 // Execute the shipped component with controlled hooks and mutation boundaries. The
 // returned JSX tree retains its real event handlers and status/count computations.
 const { outputText } = ts.transpileModule(
   readFileSync(new URL('./channels-api-key-management-dialog.tsx', import.meta.url), 'utf8'),
-  { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2023 } }
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2023, esModuleInterop: false } }
 );
 
 function manager() {
   const ref = 'vertex-sa:synthetic-account';
   const state = [];
   let cursor = 0;
+  let refCursor = 0;
+  const refs = [];
   let initialized = false;
   let disabled = false;
   const effects = [];
@@ -21,20 +27,22 @@ function manager() {
   const hooks = {
     useState(initial) {
       const slot = cursor++;
-      if (!(slot in state)) state[slot] = initial;
+      if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
       return [state[slot], (next) => { state[slot] = typeof next === 'function' ? next(state[slot]) : next; }];
     },
     useMemo: (compute) => compute(),
-    useRef: (current) => ({ current }),
+    useRef: (current) => { const slot = refCursor++; return refs[slot] ??= { current }; },
     useEffect: (effect) => { if (!initialized) effects.push(effect); },
   };
   const data = {
-    useChannelDisabledAPIKeys: () => ({ data: disabled ? [{ key: ref }] : [], isLoading: false }),
+    useChannelDisabledAPIKeys: () => ({ data: disabled ? [{ key: ref, disabledAt: '2026-12-01', errorCode: 401 }] : [], isLoading: false, isError: false, refetch() {} }),
     useDisableChannelAPIKey: () => mutation(async () => { disabled = true; }),
     useEnableChannelAPIKey: () => mutation(async () => { disabled = false; }),
     useTestChannelAPIKey: () => mutation(async () => ({ keyPrefix: 'synthetic', success: true, latency: 1, disabled })),
     useUpdateChannel: () => mutation(),
     useDeleteDisabledChannelAPIKeys: () => mutation(),
+    useEnableAllChannelAPIKeys: () => mutation(),
+    useEnableSelectedChannelAPIKeys: () => mutation(),
   };
   const currentRow = {
     id: 'channel-synthetic', type: 'gemini_vertex', name: 'synthetic',
@@ -44,6 +52,14 @@ function manager() {
     react: hooks,
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
     'react-i18next': { useTranslation: () => ({ t: (key) => key }) },
+    '@tanstack/react-query': { useQueryClient: () => ({ invalidateQueries() {} }) },
+    '@/hooks/usePermissions': { usePermissions: () => ({ channelPermissions: { canWrite: true } }) },
+    '@/hooks/useInterval': { default() {} },
+    '../data/api-key-management': management,
+    '../data/channel-input': credentials,
+    '../data/api-key-display': display,
+    '../data/disabled-api-key-status': disableStatus,
+    '../data/schema': { OAUTH_CREDENTIAL_REF: '__oauth__' },
     '../context/channels-context': { useChannels: () => ({ currentRow, setOpen() {} }) },
     '../data/channels': data,
     '../data/vertex-service-account': {
@@ -55,11 +71,13 @@ function manager() {
   new Function('require', 'exports', outputText)((name) => modules[name] ?? new Proxy({}, { get: (_, key) => key }), exports);
   function render() {
     cursor = 0;
+    refCursor = 0;
     let tree = exports.ChannelsAPIKeyManagementDialog({ open: true, onOpenChange() {} });
     if (!initialized) {
       initialized = true;
       effects.forEach((effect) => effect());
       cursor = 0;
+      refCursor = 0;
       tree = exports.ChannelsAPIKeyManagementDialog({ open: true, onOpenChange() {} });
     }
     return tree;

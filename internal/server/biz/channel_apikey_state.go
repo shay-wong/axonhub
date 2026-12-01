@@ -170,6 +170,9 @@ func (st *apiKeySelectionState) nextRoundRobinKey(ctx context.Context, ch *Chann
 // key that can actually serve.
 func (st *apiKeySelectionState) stickyKeyFor(ctx context.Context, ch *Channel, traceID string) string {
 	enabled := selectableKeys(ctx, ch)
+	if len(enabled) == 0 {
+		return ""
+	}
 
 	if len(enabled) == 1 {
 		return enabled[0]

@@ -179,11 +179,11 @@ func TestPriorityKeyProvider_SkipsDisabledLeadingKeys(t *testing.T) {
 	require.Equal(t, "third", p.Get(context.Background()))
 }
 
-func TestPriorityKeyProvider_AllDisabledRejectsSelection(t *testing.T) {
+func TestPriorityKeyProvider_AllDisabledReturnsEmpty(t *testing.T) {
 	ch := newKeyChannel(1, []string{"first", "second"}, "first", "second")
 	p := NewPriorityKeyProvider(ch)
 
-	require.Panics(t, func() { p.Get(context.Background()) })
+	require.Empty(t, p.Get(context.Background()))
 }
 
 // --- C. fixed ---
@@ -308,7 +308,7 @@ func TestFixedKeyProvider_RemovedKeyThenSkipsDisabledTail(t *testing.T) {
 	require.Equal(t, "k1", NewFixedKeyProvider(reloaded).Get(context.Background()))
 }
 
-func TestFixedKeyProvider_AllDisabledRejectsSelection(t *testing.T) {
+func TestFixedKeyProvider_AllDisabledReturnsEmpty(t *testing.T) {
 	svc := &ChannelService{}
 	ch := withStrategy(newKeyChannel(1, []string{"k1", "k2"}), objects.APIKeyStrategyFixed)
 	_, state := newFixedProvider(t, svc, ch)
@@ -318,7 +318,7 @@ func TestFixedKeyProvider_AllDisabledRejectsSelection(t *testing.T) {
 	reloaded := withStrategy(newKeyChannel(1, []string{"k1", "k2"}, "k1", "k2"), objects.APIKeyStrategyFixed)
 	reloaded.apiKeyState = svc.apiKeySelectionStateFor(reloaded)
 
-	require.Panics(t, func() { NewFixedKeyProvider(reloaded).Get(context.Background()) })
+	require.Empty(t, NewFixedKeyProvider(reloaded).Get(context.Background()))
 }
 
 func TestFixedKeyProvider_UsesItsOwnSnapshot(t *testing.T) {

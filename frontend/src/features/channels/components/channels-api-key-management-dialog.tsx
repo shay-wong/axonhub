@@ -32,7 +32,7 @@ import {
   useTestChannelAPIKey,
   useUpdateChannel,
 } from '../data/channels';
-import { formatDisabledAPIKeyCountdown } from '../data/disabled-api-key-status';
+import { formatDisabledAPIKeyCountdown, getActiveDisabledAPIKeyStatus } from '../data/disabled-api-key-status';
 import { OAUTH_CREDENTIAL_REF, type ChannelCredentials, type TestAPIKeyResult } from '../data/schema';
 import { getVertexServiceAccountIdentity, maskVertexCredentialRef, toVertexServiceAccountInputs } from '../data/vertex-service-account';
 
@@ -110,17 +110,23 @@ export function ChannelsAPIKeyManagementDialog({
   } = useChannelDisabledAPIKeys(currentRow?.id || '', {
     enabled: canWrite && open && !!currentRow?.id,
   });
-  const rows = useMemo(() => getManagedAPIKeyRows(validKeys, disabledKeys, nowMs), [validKeys, disabledKeys, nowMs]);
-  const effectivelyDisabledSet = useMemo(() => new Set(rows.filter((row) => row.disabled).map((row) => row.key)), [rows]);
+  const serviceAccountRefs = serviceAccounts.map((account) => account.credentialRef).filter((ref): ref is string => !!ref);
+  const rows = getManagedAPIKeyRows(validKeys, disabledKeys, nowMs);
+  const effectivelyDisabledSet = new Set(
+    disabledKeys.filter((key) => getActiveDisabledAPIKeyStatus(key.disabledUntil, nowMs)).map((key) => key.key)
+  );
   const selectedDisabledKeys = [...selectedKeys].filter((key) => effectivelyDisabledSet.has(key));
-  const hasTemporaryDisabledKeys = rows.some((row) => row.disabled?.disableStatus.kind === 'temporary');
-  const visibleKeySignature = rows.map((row) => row.key).join('\0');
+  const hasTemporaryDisabledKeys = disabledKeys.some(
+    (key) => getActiveDisabledAPIKeyStatus(key.disabledUntil, nowMs)?.kind === 'temporary'
+  );
+  const visibleKeySignature = [...rows.map((row) => row.key), ...serviceAccountRefs].join('\0');
   useInterval(
     () => {
       const now = Date.now();
-      const expired = rows.some(
-        (row) => row.disabled?.disableStatus.kind === 'temporary' && row.disabled.disableStatus.disabledUntilMs <= now
-      );
+      const expired = disabledKeys.some((key) => {
+        const status = getActiveDisabledAPIKeyStatus(key.disabledUntil, nowMs);
+        return status?.kind === 'temporary' && status.disabledUntilMs <= now;
+      });
       setNowMs(now);
       if (expired) {
         void queryClient.invalidateQueries({ queryKey: ['channels'] });
@@ -305,7 +311,7 @@ export function ChannelsAPIKeyManagementDialog({
       isOAuthCredential ||
       keysToDelete.length === 0 ||
       keysToDelete.includes(OAUTH_CREDENTIAL_REF) ||
-      (validKeys.length > 0 && validKeys.every((key) => keysToDelete.includes(key)))
+      (validKeys.length > 0 && serviceAccounts.length === 0 && validKeys.every((key) => keysToDelete.includes(key)))
     ) {
       return;
     }
@@ -352,7 +358,7 @@ export function ChannelsAPIKeyManagementDialog({
     if (
       selectedKeys.size === 0 ||
       selectedKeys.has(OAUTH_CREDENTIAL_REF) ||
-      (validKeys.length > 0 && validKeys.every((key) => selectedKeys.has(key)))
+      (validKeys.length > 0 && serviceAccounts.length === 0 && validKeys.every((key) => selectedKeys.has(key)))
     ) {
       return;
     }
@@ -460,6 +466,11 @@ export function ChannelsAPIKeyManagementDialog({
     if (isPending || !effectivelyDisabledSet.has(key)) return;
     try {
       await enableAPIKey.mutateAsync({ channelID: currentRow.id, key });
+      setTestResults((previous) => {
+        const next = { ...previous };
+        delete next[key];
+        return next;
+      });
       setConfirmEnableKey(null);
     } catch {
       // handled by hooks
@@ -468,6 +479,7 @@ export function ChannelsAPIKeyManagementDialog({
 
   /** Removes one service account row; disabled records for its ref are pruned server-side. */
   const handleDeleteServiceAccount = async (credentialRef: string) => {
+    if (isPending || isLastKey) return;
     const remaining = serviceAccounts.filter((account) => account.credentialRef !== credentialRef);
     try {
       await updateChannel.mutateAsync({
@@ -476,6 +488,7 @@ export function ChannelsAPIKeyManagementDialog({
       });
       setServiceAccounts(remaining);
       setConfirmDeleteServiceAccount(null);
+      await reconcileCredentials();
     } catch {
       // handled by hook
     }
@@ -677,7 +690,7 @@ export function ChannelsAPIKeyManagementDialog({
                           isPending ||
                           selectedKeys.size === 0 ||
                           selectedKeys.has(OAUTH_CREDENTIAL_REF) ||
-                          (validKeys.length > 0 && validKeys.every((key) => selectedKeys.has(key)))
+                          (validKeys.length > 0 && serviceAccounts.length === 0 && validKeys.every((key) => selectedKeys.has(key)))
                         }
                       >
                         <IconTrash className='mr-1 h-3.5 w-3.5' />

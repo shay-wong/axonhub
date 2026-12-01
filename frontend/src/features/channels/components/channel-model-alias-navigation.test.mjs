@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { getRealtimeHandshakeTimeoutInputValue, getRealtimeClientEventsPerSecondInputValue } from '../data/channel-realtime.ts';
 
 const source = readFileSync(new URL('./channels-action-dialog.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('dialog.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -52,6 +53,7 @@ function createHarness() {
     formatResponseTimeoutSeconds: () => '', getProviderFromChannelType: () => 'openai',
     getInitialApiFormatForChannel: () => 'openai/chat_completions',
     getResponsesTransportFromChannel: () => 'http',
+    catalogGeneration: { current: 0 }, getRealtimeHandshakeTimeoutInputValue, getRealtimeClientEventsPerSecondInputValue,
     CHANNEL_CONFIGS: { openai: { apiFormat: 'openai/chat_completions' } },
     OPENAI_CHAT_COMPLETIONS: 'openai/chat_completions', ProxyType: { ENVIRONMENT: 'environment' },
     navigations: 0, confirmOpenModelMapping: false,
@@ -63,6 +65,7 @@ function createHarness() {
     const state = name.slice(3, 4).toLowerCase() + name.slice(4);
     scope[name] = value => { scope[state] = typeof value === 'function' ? value(scope[state]) : value; };
   }
+  scope.resetFetchedCatalog = evaluate(declarations.get('resetFetchedCatalog').arguments[0], scope);
   scope.resetDialogState = evaluate(declarations.get('resetDialogState'), scope);
   scope.openModelMapping = evaluate(declarations.get('openModelMapping'), scope);
   const keyReload = effects.find(effect => effect.getText(ast).includes('const nextConfigs = getInitialAPIKeyConfigs(initialRow)'));

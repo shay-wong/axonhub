@@ -86,20 +86,19 @@ func newMultiKeyProvider(ch *Channel) auth.APIKeyProvider {
 
 // selectableKeys shares the normalized credential and retry exclusion rules.
 func selectableKeys(ctx context.Context, ch *Channel) []string {
-	enabled := apiKeyConfigKeys(availableAPIKeyConfigs(ctx, ch))
-	if len(enabled) == 0 {
-		panicNoEnabledAPIKey(ch)
-	}
-	return enabled
+	return apiKeyConfigKeys(availableAPIKeyConfigs(ctx, ch))
 }
 
 // 请求内失败排除只影响当前重试，不移动 fixed / success 的全局游标。
 func retrySelectableKey(ctx context.Context, ch *Channel, selected string) string {
 	enabled := selectableKeys(ctx, ch)
+	if len(enabled) == 0 {
+		return ""
+	}
 	if slices.Contains(enabled, selected) {
 		return selected
 	}
-	all := ch.Credentials.GetAllAPIKeys()
+	all := ch.Credentials.GetAllCredentialRefs()
 	start := max(slices.Index(all, selected), 0)
 	for i := range len(all) {
 		key := all[(start+i)%len(all)]
@@ -114,7 +113,7 @@ func retrySelectableKey(ctx context.Context, ch *Channel, selected string) strin
 func unselectableAPIKeys(ch *Channel) map[string]struct{} {
 	enabled := ch.GetEnabledAPIKeys()
 	disabled := make(map[string]struct{})
-	for _, key := range ch.Credentials.GetAllAPIKeys() {
+	for _, key := range ch.Credentials.GetAllCredentialRefs() {
 		if !slices.Contains(enabled, key) {
 			disabled[key] = struct{}{}
 		}
@@ -168,6 +167,9 @@ func NewRandomKeyProvider(channel *Channel) *RandomKeyProvider {
 
 func (p *RandomKeyProvider) Get(ctx context.Context) string {
 	enabled := selectableKeys(ctx, p.channel)
+	if len(enabled) == 0 {
+		return ""
+	}
 
 	//nolint:gosec // not a security issue, just a random selection.
 	selectedKey := enabled[rand.IntN(len(enabled))]
@@ -203,6 +205,9 @@ func (p *sharedStickyKeyProvider) Get(ctx context.Context) string {
 	ch := p.channel
 
 	enabled := selectableKeys(ctx, ch)
+	if len(enabled) == 0 {
+		return ""
+	}
 
 	if len(enabled) == 1 {
 		recordSelectedAPIKey(ctx, enabled[0])
@@ -261,6 +266,9 @@ func (p *RoundRobinKeyProvider) Get(ctx context.Context) string {
 		selectedKey = p.state.nextRoundRobinKey(ctx, ch, p.per)
 	} else {
 		enabled := selectableKeys(ctx, ch)
+		if len(enabled) == 0 {
+			return ""
+		}
 
 		//nolint:gosec // G115 - per is normalized to >= 1 at construction.
 		index := (p.fallback.Add(1) - 1) / uint64(p.per) % uint64(len(enabled))
@@ -294,6 +302,9 @@ func (p *RoundRobinSuccessKeyProvider) Get(ctx context.Context) string {
 		// Defensive: without shared state there is nothing to advance, so behave
 		// like a static first-key selection.
 		enabled := selectableKeys(ctx, p.channel)
+		if len(enabled) == 0 {
+			return ""
+		}
 		contexts.WithChannelAPIKey(ctx, enabled[0])
 
 		return enabled[0]
@@ -319,6 +330,9 @@ func NewPriorityKeyProvider(channel *Channel) *PriorityKeyProvider {
 
 func (p *PriorityKeyProvider) Get(ctx context.Context) string {
 	enabled := selectableKeys(ctx, p.channel)
+	if len(enabled) == 0 {
+		return ""
+	}
 	selectedKey := enabled[0]
 
 	contexts.WithChannelAPIKey(ctx, selectedKey)
@@ -349,6 +363,9 @@ func (p *FixedKeyProvider) Get(ctx context.Context) string {
 		// Defensive: without shared state there is nothing to remember, so fall
 		// back to the first selectable key.
 		enabled := selectableKeys(ctx, p.channel)
+		if len(enabled) == 0 {
+			return ""
+		}
 		contexts.WithChannelAPIKey(ctx, enabled[0])
 
 		return enabled[0]

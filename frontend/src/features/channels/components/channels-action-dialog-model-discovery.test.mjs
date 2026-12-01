@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { getModelFetchBaseURL } from '../data/channel-realtime.ts';
 
 const source = readFileSync(new URL('./channels-action-dialog.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('dialog.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -21,7 +22,7 @@ const { outputText } = ts.transpileModule(`${helpers.map((node) => node.getText(
 export function createHandler(deps) {
   const { form, disabledKeySet, fetchModels, availableModelFetchAPIKeys, modelFetchAPIKey,
     isEdit, currentRow, authMode, toast, catalogGeneration, keepSavedClaudeOAuth,
-    proxyType, proxyConfig, setModelCatalog, setFetchedModels, setFetchedModelPrices,
+    proxyType, proxyConfig, getModelFetchBaseURL, selectedApiFormat, realtimeHost, setModelCatalog, setFetchedModels, setFetchedModelPrices,
     setUseFetchedModels, setShowFetchedModelsPanel, setShowSupportedModelsPanel,
     setShowApiKeysPanel, setSelectedFetchedModels, setFetchedModelsSearch,
     setShowNotAddedModelsOnly, setApplyPatternFilter } = deps;
@@ -43,7 +44,7 @@ function setup(values, overrides = {}, respond = async () => ({ models: [], fall
     disabledKeySet: new Set(), availableModelFetchAPIKeys: [], modelFetchAPIKey: '',
     isEdit: false, currentRow: undefined, authMode: 'third-party',
     catalogGeneration: { current: 0 }, keepSavedClaudeOAuth: false,
-    proxyType: 'environment', proxyConfig: {},
+    proxyType: 'environment', proxyConfig: {}, getModelFetchBaseURL, selectedApiFormat: '', realtimeHost: '',
     toast: { error: (error) => errors.push(error) },
     fetchModels: { mutateAsync: async (input) => {
       calls.push(input);
