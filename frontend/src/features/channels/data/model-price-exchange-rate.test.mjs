@@ -19,7 +19,7 @@ assert.ok(applyCallback, 'execute the actual dialog callback rather than duplica
 
 const { outputText } = ts.transpileModule(
   `export function bind(buildProviderModelPrice, mergeItemsWithProviderCost, replaceCatalogServiceTierPrices,
-    getValues, setValue, multiplier, exchangeRate) { return ${applyCallback}; }`,
+    getValues, setValue, multiplier) { return ${applyCallback}; }`,
   { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }
 );
 const { bind } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
@@ -78,10 +78,9 @@ test('dialog exchange rate scales base, context, Fast and Ultrafast prices while
       assert.deepEqual(options, { shouldDirty: true, shouldValidate: true });
       result = value;
     },
-    1.5,
-    7.14
+    1.5
   );
-  apply(0, model);
+  apply(0, model, 7.14);
 
   for (const [items, promptRates, outputRate] of [
     [result.items, ['21.4200', '42.8400'], '42.8400'],

@@ -1017,6 +1017,10 @@ func (s *RequestService) UpdateRequestFinalized(
 
 	s.recordChatRequestMetrics(saveCtx, req, status, metrics)
 
+	if status == request.StatusFailed {
+		s.clearPreviousChannelForRequest(saveCtx, req)
+	}
+
 	return chunkErr
 }
 
@@ -1395,7 +1399,7 @@ func (s *RequestService) updateRequestExecutionResponse(
 	if status == requestexecution.StatusCompleted {
 		upd = upd.ClearErrorMessage().ClearResponseStatusCode()
 	} else if errorMessage != "" {
-		upd = upd.SetErrorMessage(errorMessage)
+		upd = upd.SetErrorMessage(truncateExecutionErrorMessage(errorMessage))
 	}
 	if status != requestexecution.StatusCompleted && errorInfo != nil && errorInfo.StatusCode != nil {
 		upd = upd.SetResponseStatusCode(*errorInfo.StatusCode)
@@ -1541,7 +1545,7 @@ func (s *RequestService) UpdateRequestExecutionStatusWithMetrics(
 		upd = upd.SetUpstreamModelID(upstreamModelID)
 	}
 	if errorMsg != "" {
-		upd = upd.SetErrorMessage(errorMsg)
+		upd = upd.SetErrorMessage(truncateExecutionErrorMessage(errorMsg))
 	}
 
 	if errorInfo != nil && errorInfo.StatusCode != nil {
@@ -1773,6 +1777,10 @@ func (s *RequestService) UpdateRequestStatusFromError(ctx context.Context, req *
 	}
 
 	s.recordChatRequestMetrics(saveCtx, req, status, nil)
+
+	if status == request.StatusFailed {
+		s.clearPreviousChannelForRequest(saveCtx, req)
+	}
 
 	return chunkErr
 }
@@ -2283,6 +2291,47 @@ func (s *RequestService) setPreviousThreadChannelID(ctx context.Context, threadI
 
 func (s *RequestService) setPreviousChannelCache(ctx context.Context, cacheKey string, channelID int, expiration time.Duration) {
 	_ = s.previousChannelCache.Set(ctx, cacheKey, channelID, store.WithExpiration(expiration))
+}
+
+func (s *RequestService) clearPreviousChannelForRequest(ctx context.Context, req *ent.Request) {
+	if req == nil || req.TraceID == 0 {
+		return
+	}
+
+	s.deletePreviousTraceChannelID(ctx, req.TraceID, req.ChannelID)
+
+	threadID := 0
+	if currentTrace, ok := contexts.GetTrace(ctx); ok && currentTrace.ID == req.TraceID {
+		threadID = currentTrace.ThreadID
+	} else {
+		currentTrace, err := s.entFromContext(ctx).Trace.Get(ctx, req.TraceID)
+		if err != nil {
+			log.Warn(ctx, "failed to get trace for clearing previous channel cache", log.Cause(err), log.Int("trace_id", req.TraceID))
+			return
+		}
+		threadID = currentTrace.ThreadID
+	}
+
+	if threadID != 0 {
+		s.deletePreviousThreadChannelID(ctx, threadID, req.ChannelID)
+	}
+}
+
+func (s *RequestService) deletePreviousTraceChannelID(ctx context.Context, traceID, channelID int) {
+	s.deletePreviousChannelIfMatches(ctx, buildPreviousTraceChannelCacheKey(traceID), channelID)
+}
+
+func (s *RequestService) deletePreviousThreadChannelID(ctx context.Context, threadID, channelID int) {
+	s.deletePreviousChannelIfMatches(ctx, buildPreviousThreadChannelCacheKey(threadID), channelID)
+}
+
+func (s *RequestService) deletePreviousChannelIfMatches(ctx context.Context, cacheKey string, channelID int) {
+	if channelID != 0 {
+		if cachedChannelID, err := s.previousChannelCache.Get(ctx, cacheKey); err == nil && cachedChannelID != channelID {
+			return
+		}
+	}
+	_ = s.previousChannelCache.Delete(ctx, cacheKey)
 }
 
 func buildPreviousTraceChannelCacheKey(traceID int) string {

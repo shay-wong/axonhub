@@ -56,6 +56,7 @@ type aggregatedItem struct {
 	EncryptedContent *string
 	Execution        string
 	Tools            []Tool
+	Action           *ItemAction
 
 	// For custom_tool_call type
 	Input *string
@@ -316,6 +317,7 @@ func (a *streamAggregator) processEvent(ev *StreamEvent) {
 			item.Input = ev.Item.Input
 			item.Execution = ev.Item.Execution
 			item.Tools = ev.Item.Tools
+			item.Action = ev.Item.Action
 
 			if len(ev.Item.Summary) > 0 {
 				for idx, s := range ev.Item.Summary {
@@ -601,6 +603,9 @@ func (a *streamAggregator) processEvent(ev *StreamEvent) {
 			}
 
 			if item != nil {
+				if ev.Item.Action != nil {
+					item.Action = ev.Item.Action
+				}
 				if ev.Item.Status != nil {
 					item.Status = *ev.Item.Status
 				}
@@ -714,6 +719,15 @@ func (a *streamAggregator) processEvent(ev *StreamEvent) {
 func (a *streamAggregator) applyResponseSnapshot(response *Response) {
 	if response == nil {
 		return
+	}
+	// A terminal snapshot may add search sources after output_item.done.
+	// Match by ID to keep the output slots already published in the stream.
+	for _, final := range response.Output {
+		if final.Type == "web_search_call" && final.Action != nil {
+			if item := a.outputItemsByID[final.ID]; item != nil && item.Type == final.Type {
+				item.Action = mergeWebSearchAction(item.Action, final.Action)
+			}
+		}
 	}
 
 	if response.ID != "" {
@@ -1004,6 +1018,7 @@ func (a *streamAggregator) buildResponse() *Response {
 					Type:   item.Type,
 					Status: lo.ToPtr(item.Status),
 					Role:   item.Role,
+					Action: item.Action,
 				})
 			}
 		}

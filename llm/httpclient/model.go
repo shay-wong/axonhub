@@ -59,11 +59,17 @@ type Request struct {
 
 	// SkipInboundQueryMerge when set to true, prevents query parameters from the original
 	// inbound request from being merged into this request during MergeInboundRequest.
-	SkipInboundQueryMerge bool                               `json:"-"`
-	OnResponseHeaders     func(context.Context, http.Header) `json:"-"`
+	SkipInboundQueryMerge bool `json:"-"`
 
-	// SkipInboundHeaderMerge prevents selected headers from the original inbound request
-	// from being merged into this request during MergeInboundRequest.
+	// SkipInboundHeaderFilter when non-nil, prevents matching inbound headers
+	// (passed in http.CanonicalHeaderKey form) from being merged during
+	// MergeInboundRequest, avoiding in-place mutation of shared inbound headers
+	// across retries and channel switches.
+	SkipInboundHeaderFilter func(canonicalKey string) bool `json:"-"`
+
+	OnResponseHeaders func(context.Context, http.Header) `json:"-"`
+
+	// SkipInboundHeaderMerge prevents selected headers from being copied from the inbound request.
 	SkipInboundHeaderMerge map[string]bool `json:"-"`
 }
 

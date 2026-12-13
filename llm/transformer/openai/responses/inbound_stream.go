@@ -93,6 +93,7 @@ type responsesInboundStream struct {
 	usage               *llm.Usage
 	aggregator          *streamAggregator
 	transformerMetadata map[string]any
+	searchIndexes       map[string]int
 	responseHeaders     http.Header
 	responseHeadersSent bool
 
@@ -288,6 +289,12 @@ func (s *responsesInboundStream) Next() bool {
 	}
 
 	// Process choices
+	if _, ok := chunk.TransformerMetadata[responsesWebSearchCallsTransformerMetadataKey]; ok {
+		if err := s.emitWebSearchItems(false); err != nil {
+			s.err = err
+			return false
+		}
+	}
 	if len(chunk.Choices) > 0 {
 		choice := chunk.Choices[0]
 
@@ -426,8 +433,11 @@ func (s *responsesInboundStream) enqueueTerminalResponse() error {
 		status = "canceled"
 	}
 
-	s.responseCompleted = true
 	s.aggregator.status = status
+	if err := s.emitWebSearchItems(true); err != nil {
+		return err
+	}
+	s.responseCompleted = true
 	response := s.aggregator.buildResponse()
 	response.ID = s.responseID
 	response.Model = s.model
@@ -442,9 +452,6 @@ func (s *responsesInboundStream) enqueueTerminalResponse() error {
 	}
 	if s.usage != nil {
 		response.Usage = ConvertLLMUsageToResponsesUsage(s.usage)
-	}
-	if calls := getResponseWebSearchCallsFromMetadata(s.transformerMetadata); len(calls) > 0 {
-		response.Output = append(append([]Item(nil), calls...), response.Output...)
 	}
 
 	if raw, ok := s.transformerMetadata[responsesTerminalDetailsTransformerMetadataKey]; ok {
@@ -466,6 +473,53 @@ func (s *responsesInboundStream) enqueueTerminalResponse() error {
 	}
 
 	return s.enqueueEvent(&StreamEvent{Type: eventType, Response: response})
+}
+
+// Assign an output slot when a search first becomes visible, even if the
+// provider only reports it in the terminal snapshot. Published indexes cannot move.
+func (s *responsesInboundStream) emitWebSearchItems(final bool) error {
+	for _, call := range getResponseWebSearchCallsFromMetadata(s.transformerMetadata) {
+		index, seen := s.searchIndexes[call.ID]
+		if !seen {
+			if err := s.closeContentBeforeTool(); err != nil {
+				return err
+			}
+			index = s.outputIndex
+			s.outputIndex++
+			if s.searchIndexes == nil {
+				s.searchIndexes = make(map[string]int)
+			}
+			s.searchIndexes[call.ID] = index
+			added := call
+			added.Status = lo.ToPtr("in_progress")
+			if err := s.enqueueEvent(&StreamEvent{Type: StreamEventTypeOutputItemAdded, OutputIndex: index, Item: &added}); err != nil {
+				return err
+			}
+		}
+		item := s.aggregator.outputItemsByID[call.ID]
+		// A terminal snapshot can enrich an already completed search with sources.
+		item.Action = call.Action
+		if item.Status != "in_progress" {
+			continue
+		}
+		status := lo.FromPtr(call.Status)
+		switch status {
+		case "completed", "failed", "incomplete":
+		default:
+			if !final {
+				continue
+			}
+			status = s.aggregator.status
+			if status == "cancelled" || status == "canceled" {
+				status = "incomplete"
+			}
+			call.Status = &status
+		}
+		if err := s.enqueueEvent(&StreamEvent{Type: StreamEventTypeOutputItemDone, OutputIndex: index, Item: &call}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *responsesInboundStream) mergeTransformerMetadata(metadata map[string]any) {
@@ -977,7 +1031,7 @@ func (s *responsesInboundStream) handleCompactionContent(parts []llm.MessageCont
 	return nil
 }
 
-func (s *responsesInboundStream) handleToolCalls(toolCalls []llm.ToolCall) error {
+func (s *responsesInboundStream) closeContentBeforeTool() error {
 	if err := s.flushPendingReasoning(); err != nil {
 		return err
 	}
@@ -996,6 +1050,13 @@ func (s *responsesInboundStream) handleToolCalls(toolCalls []llm.ToolCall) error
 		}
 	}
 
+	return nil
+}
+
+func (s *responsesInboundStream) handleToolCalls(toolCalls []llm.ToolCall) error {
+	if err := s.closeContentBeforeTool(); err != nil {
+		return err
+	}
 	if s.toolCallItemStarted == nil {
 		s.toolCallItemStarted = make(map[int]bool)
 	}

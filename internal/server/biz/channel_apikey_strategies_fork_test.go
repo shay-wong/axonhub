@@ -44,7 +44,7 @@ func TestMultiKeyStrategiesHonorStructuredKeysAndRequestExclusions(t *testing.T)
 			require.True(t, ok)
 			require.Equal(t, second, selected)
 			contexts.ExcludeChannelAPIKey(ctx, ch.ID, second)
-			require.Panics(t, func() { provider.Get(ctx) })
+			require.Empty(t, provider.Get(ctx), "must not select an excluded key when every key is exhausted")
 		})
 	}
 }

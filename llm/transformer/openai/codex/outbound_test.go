@@ -175,7 +175,7 @@ func TestCodexOutbound_FingerprintFilteringPreservesHeadersForFailover(t *testin
 			// Failover to an ordinary provider must still receive its attribution.
 			ordinary := httpclient.MergeInboundRequest(&httpclient.Request{Headers: make(http.Header)}, raw)
 			for _, header := range []string{"Http-Referer", "x-title", "X-PLATFORM", "x-zcode-id", "X-OS-NAME"} {
-				require.Equal(t, original[header], ordinary.Headers[header])
+				require.Equal(t, original[header], ordinary.Headers.Values(header))
 			}
 			require.Equal(t, original, raw.Headers)
 		})
