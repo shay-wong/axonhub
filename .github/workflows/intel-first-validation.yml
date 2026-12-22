@@ -1,0 +1,45 @@
+name: Validate Intel-hosted desktop packaging
+on:
+  push:
+    branches: [ci/intel-first-validation]
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: frontend
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: cmd/axonhub-desktop/go.mod
+          cache: true
+          cache-dependency-path: cmd/axonhub-desktop/go.sum
+      - name: Build both macOS packages without publishing
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          make build-desktop MYGO_FLAGS="-platform darwin/arm64,darwin/amd64"
+          for target in arm64 amd64; do
+            app=$(find "build/darwin-$target" -name '*.app' -type d -print -quit)
+            test -n "$app"
+            executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+            arch=$target
+            if [[ "$target" == amd64 ]]; then arch=x86_64; fi
+            lipo -verify_arch "$arch" "$app/Contents/MacOS/$executable"
+            dmg=$(find "build/darwin-$target" -name '*.dmg' -type f -print -quit)
+            test -n "$dmg"
+            hdiutil verify "$dmg"
+          done
