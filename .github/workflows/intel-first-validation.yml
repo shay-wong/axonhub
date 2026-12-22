@@ -38,7 +38,8 @@ jobs:
             executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
             arch=$target
             if [[ "$target" == amd64 ]]; then arch=x86_64; fi
-            lipo -verify_arch "$arch" "$app/Contents/MacOS/$executable"
+            lipo "$app/Contents/MacOS/$executable" -archs
+            lipo "$app/Contents/MacOS/$executable" -verify_arch "$arch"
             dmg=$(find "build/darwin-$target" -name '*.dmg' -type f -print -quit)
             test -n "$dmg"
             hdiutil verify "$dmg"
