@@ -470,6 +470,18 @@ git show --remerge-diff <merge-commit>
 - 上游吸收条件：上游具备等价的目录格式协商、权限过滤、完整模型元数据及回归覆盖。
 - 验证：`go test ./internal/server ./internal/server/api -run 'TestCodexRoutes_(CallerIntersection|CatalogErrors|InvalidSource|SettingReadFailure|LiveReasoningMetadata|LegacyCatalogRequiresSource)|TestOpenAIHandlers_(ListModels|RetrieveModel)' -count=1`。
 
+### U23 Responses WebSocket 连接池归还竞态
+
+- 生命周期：`等待上游吸收`
+- 原始意图：渠道刷新关闭旧 executor 时，正常请求归还连接不能与关闭操作交错成永久保留的空闲连接。
+- 必须保持：归还成功租约时，在 executor 锁内同时标记连接为空闲、释放 `inFlight` 令牌并安排回收；关闭或淘汰路径先将连接标记为关闭，再唤醒排队租约；连接池按对象身份删除，不能误删替换后的连接。
+- 代码锚点：`llm/transformer/openai/responses/websocket_executor.go`、`llm/transformer/openai/responses/websocket_executor_test.go`。
+- 用户文档：维护者内部连接生命周期修复，无用户可配置行为，不新增用户文档或 CHANGELOG 条目。
+- 提交锚点：当前变更可用 `git log -S'TestWebSocketExecutorCloseAtLeaseRelease' -- llm/transformer/openai/responses/websocket_executor_test.go` 定位。
+- 合并审核：不能只比较 `Close` 是否调用 `close()`；必须检查归还与关闭的锁边界、排队租约是否能取得令牌，以及成功响应复用和 idle TTL 回收是否仍然成立。
+- 上游吸收条件：upstream 在 Responses WebSocket 连接池中提供相同的归还/关闭原子性和竞态回归。
+- 验证：`cd llm && go test -race ./transformer/openai/responses ./transformer/openai/codex -run 'WebSocket|TestWebSocketExecutorCloseAtLeaseRelease' -count=1`。
+
 
 ## Upstream Merge 审核清单
 
