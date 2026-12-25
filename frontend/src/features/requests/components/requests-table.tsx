@@ -69,6 +69,7 @@ interface RequestsTableProps {
   autoRefreshInterval?: AutoRefreshInterval;
   autoRefreshResumeKey?: number;
   onAutoRefreshIntervalChange?: (interval: AutoRefreshInterval) => void;
+  onRequestBodySizeVisibilityChange?: (visible: boolean) => void;
 }
 
 export interface RequestTableFilters {
@@ -115,6 +116,7 @@ export function RequestsTable({
   autoRefreshInterval = null,
   autoRefreshResumeKey = 0,
   onAutoRefreshIntervalChange,
+  onRequestBodySizeVisibilityChange,
 }: RequestsTableProps) {
   const { t } = useTranslation();
 
@@ -164,6 +166,11 @@ export function RequestsTable({
   useEffect(() => {
     columnVisibilityRef.current = columnVisibility;
   }, [columnVisibility]);
+
+  useEffect(() => {
+    if (!visibilityReady) return;
+    onRequestBodySizeVisibilityChange?.(columnVisibility.requestBodySize !== false);
+  }, [columnVisibility.requestBodySize, onRequestBodySizeVisibilityChange, visibilityReady]);
 
   const [rowSelection, setRowSelection] = useState({});
 

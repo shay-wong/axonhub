@@ -112,6 +112,7 @@ import { mergeChannelSettingsForUpdate } from '../utils/merge';
 import { isValidModelPattern, matchesModelPattern } from '../utils/pattern';
 import { ApiKeyStrategyFields } from './channel-api-key-strategy';
 import { ChannelModelAliases } from './channel-model-preview';
+import { buildFetchModelsProxy } from './channels-fetch-models-proxy';
 import { ProxyType } from './channels-proxy-dialog';
 import { CopilotDeviceFlow } from './copilot-device-flow';
 import { ManualModelBadge } from './manual-model-badge';
@@ -805,10 +806,11 @@ export function ChannelsActionDialog({
 
   // Memoized proxy config for OAuth exchange
   const proxyConfig: ProxyConfig | undefined = useMemo(() => {
-    if (proxyType === ProxyType.URL && proxyUrl) {
+    const trimmedProxyUrl = proxyUrl.trim();
+    if (proxyType === ProxyType.URL && trimmedProxyUrl) {
       return {
         type: proxyType,
-        url: proxyUrl,
+        url: trimmedProxyUrl,
         ...(proxyUsername && { username: proxyUsername }),
         ...(proxyPassword && { password: proxyPassword }),
       };
@@ -2218,6 +2220,11 @@ export function ChannelsActionDialog({
       return;
     }
 
+		if (!isEdit && proxyType === ProxyType.URL && !proxyUrl.trim()) {
+      toast.error(t('channels.dialogs.proxy.fields.url.required'));
+      return;
+    }
+
     const generation = ++catalogGeneration.current;
     try {
       // OAuth credentials remain a single opaque value. Regular API keys are
@@ -2235,15 +2242,13 @@ export function ChannelsActionDialog({
         apiKeys: claudeOAuth ? orderedAPIKeys : [],
       });
       const sameSavedClaudeOAuth = claudeOAuth && keepSavedClaudeOAuth && baseURL === currentRow?.baseURL;
+      const firstApiKey = claudeOAuth ? oauthToken : undefined;
       // A blank draft in official mode must not borrow the stored third-party key.
       const includeChannelID = isEdit && (!claudeOAuth || sameSavedClaudeOAuth || !!oauthToken);
       const baseInput = {
         channelType,
         baseURL,
         channelID: includeChannelID ? currentRow?.id : undefined,
-        proxy: claudeOAuth
-          ? { type: proxyType, ...proxyConfig, disableConnectionReuse: currentRow?.settings?.proxy?.disableConnectionReuse ?? undefined }
-          : undefined,
       };
       const inputs = availableVertexCredentials?.length
         ? availableVertexCredentials.map((credential) => ({
@@ -2264,7 +2269,11 @@ export function ChannelsActionDialog({
           }];
       let result;
       for (const input of inputs) {
-        result = await fetchModels.mutateAsync(input);
+        result = await fetchModels.mutateAsync({
+          apiKey: sameSavedClaudeOAuth ? undefined : firstApiKey || undefined,
+          ...input,
+          proxy: buildFetchModelsProxy({ isEdit, proxyType, proxyConfig }),
+        });
         if (!result.error) break;
       }
       if (!result) return;

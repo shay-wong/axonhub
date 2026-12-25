@@ -91,6 +91,10 @@ func hasResponseContent(resp *llm.Response) bool {
 		}
 	}
 
+	if resp.Error != nil {
+		return true
+	}
+
 	if resp.Moderation != nil && len(resp.Moderation.Results) > 0 {
 		return true
 	}

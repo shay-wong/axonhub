@@ -19,11 +19,11 @@
 
 - Fork 分支：`beta`
 - Upstream 默认分支：`unstable`
-- 本次 upstream merge 的 fork parent：`05f88188ab3b026dd27339e17d426a89dc7bb9e5`
-- 本次 upstream merge 的 upstream parent，也是本文比较基线：`a115251a3a63e49e2bb3f30d14bcb2fd1b9df15b`
-- 本次 merge base：`8f5504661e0ab10e84956e34d2abceafe38e22dc`
-- 审计范围：`git diff a115251a3a63e49e2bb3f30d14bcb2fd1b9df15b..HEAD`
-- 当前合并 `upstream/unstable`（`a115251a3a63e49e2bb3f30d14bcb2fd1b9df15b`）：上游带入 API Key 用量查询、请求正文 Zstd 分块与备份恢复、严格 round-robin 游标、OAuth token provider 生命周期、Responses reasoning 乱序状态机、Ollama 工具结果名称回溯，以及前端存储策略和渠道表单更新。保留 fork 的渠道临时禁用、统一 Key 身份、请求 execution 备份、Responses 终态/工具/拒答兼容和 WebSocket 连接池归还不变量；手工 Responses 入站兼容调整与回归测试在合并后紧接的独立功能提交中维护。
+- 本次 upstream merge 的 fork parent：`5dd99a855814c853c14192d0060cd39f09a485a2`
+- 本次 upstream merge 的 upstream parent，也是本文比较基线：`19146b488d5bc4a442a20e36437450c1a511bd99`
+- 本次 merge base：`a115251a3a63e49e2bb3f30d14bcb2fd1b9df15b`
+- 审计范围：`git diff 19146b488d5bc4a442a20e36437450c1a511bd99..HEAD`
+- 本次合入 `upstream/unstable` 的 14 个上游提交覆盖 Amazon Ergo 模型、请求正文大小列、配额恢复后的渠道状态、模型抓取代理、结构化 Responses 流错误、分块事务生命周期、TypeFs 原子写入、模型价格 provider 匹配、Retry-After 溢出、仅终态 web_search_call、OpenCode Console、OpenAI 视频内容下载、unstable 版本/Responses 同族匹配和 HTTP/2 ping 健康检查。保留 fork 的渠道临时禁用、统一 Key 身份、请求 execution 备份、Responses 终态/工具/拒答兼容和 WebSocket 连接池归还不变量；手工 Responses 入站兼容调整与回归测试由 `5dd99a855814c853c14192d0060cd39f09a485a2` 的独立功能提交维护。
 - 2026-12-01 合入 28 个上游提交：Responses WebSocket 迁移到 coder/websocket，并修复持续读取、大上传及 turn state；新增 OpenAI/百炼 Realtime 网关、Vertex 混合 API Key/服务账号、插件任务 GraphQL/导航角标/目录检查，收紧用户与角色权限；补全 Gemini 签名、Moonshot 采样、Ollama 参数与响应格式、Codex goal 输出及依赖升级。保留 fork 的会话/工具与原始终态、计费和失败证据、统一 Key 身份、插件授权、实时 Codex 目录及 fork 发布归属。新增 schema 重新生成；Vertex、插件任务统计、Realtime 上下文价格及候选配额的兼容修复紧接 merge 独立提交，不恢复每日 Docker 构建或 Codex 风格预设。
 - 2026-11-24 合入 5 个上游提交：插件定时任务、动态 SQL、托管表与页面访问、社区插件源码及发布分发、Claude Code OAuth 模型获取，以及 Ollama 的 seed/frequency_penalty/presence_penalty 参数。保留插件授权交集、Owner 管理边界、统一 Key 发现和禁用过滤、Codex 实时目录、部署前缀及 fork 发布归属；新增 schema 重新生成，不恢复每日 Docker 构建或 Codex 风格预设。模型同步和社区插件 workflow 的进一步兼容修复紧接 merge 独立提交，无整项 fork 能力等价吸收。
 - 2026-11-23 合入 19 个上游提交：模型批量导入及参考价格同步、保存默认汇率、渠道定时禁用/恢复、URL 前缀、插件网关中间件和独立注册表、动态 Codex 客户端版本、Guardian 父请求关联、透传推理强度映射、手工 GC 事务修复、Ollama 工具终态及依赖升级。保留 Key 身份与配额禁用所有权、候选去重/重试预算、档位和上下文价格、实时 Codex 目录及原始响应/费用语义。URL 前缀的 fork 登录/更新兼容修复在合并后独立提交；已删除的快照、风格预设和每日 Docker 构建不恢复。
@@ -219,6 +219,7 @@ git show --remerge-diff <merge-commit>
 ### U04 流式响应完整性和终态错误保真
 
 - 本次合并的手工兼容整合：以上游 `reasoningItemState` 乱序状态机为基础，恢复 fork 的 `previous_response_id`、`service_tier`、terminal metadata snapshot、拒答/Tool Search server content、typed upstream error 和精确 failed/incomplete/cancelled 终态；显式 item ID 的统一分块在输出边界按发布顺序收束，Responses wire 的无 ID done 事件仍按上游完成顺序透传。回归覆盖混合文本/拒答、Tool Search/compaction 边界、乱序 reasoning、无签名 reasoning、终态错误和 direct/aggregate 一致性。生命周期：`等待上游吸收`。代码与测试：`llm/transformer/openai/responses/inbound_stream.go`、`llm/transformer/openai/responses/inbound_stream_test.go`；当前变更定位：`git log -S'handleReasoningDelta' -- llm/transformer/openai/responses/inbound_stream.go`。
+- 2026-12-25 合入 `38f325a66` 时保留 fork 对独立 `error` chunk 立即返回 typed `*llm.ResponseError` 的契约，新增 structured-error 回归按该契约断言；`response.failed` 终态继续采用上游的 failed snapshot 与 502 分类。
 
 - 2026-11-18 采用 `ce2ba49f` 的非流式异常终态优先级，替代同范围的 fork 分支：存在部分工具调用时仍报告 failed/incomplete/canceled，completed 或无终态时才允许 tool_calls。保留 fork 的 `ProviderTerminalOutcome`、原始错误、`ServiceTier` 和输出转换错误传播。回归：`TestOutboundTransformer_TransformResponse_AbnormalStatusWithToolCall` 与 `TestResponsesNonStreamTerminalRoundTrip`；这只吸收一个子语义，不替代本条其他不变量。
 - 2026-11-16 采用 `29f3f5f4` 的敏感内容终态处理：`sensitive` 规范化为 `content_filter`，不按空响应重试或换渠道，Anthropic 不生成没有 start 的 stop 块。保留 fork 对 `error`、`length`、`cancelled` 的非空终态语义；新 integration test 的 length 用例同样只调用一次并透出原 finish reason。回归：`llm/pipeline/empty_response_moderation_integration_test.go`、`empty_response_test.go`。
