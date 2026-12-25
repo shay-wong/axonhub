@@ -22,6 +22,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/ent/request"
+	"github.com/looplj/axonhub/internal/ent/requestbodychunk"
 	"github.com/looplj/axonhub/internal/ent/requestexecution"
 	"github.com/looplj/axonhub/internal/server/biz"
 )
@@ -35,7 +36,8 @@ func chunkedBackupFixture(t *testing.T) (*ent.Client, *BackupService, context.Co
 	ch := createBackupTestChannel(t, client, ctx, "Chunked Channel", channel.TypeOpenai)
 	key := createBackupTestAPIKey(t, client, ctx, user, project, "chunked key", "sk-chunked-backup-test")
 	body := []byte(fmt.Sprintf(" { \"input\": [ { \"type\": \"function_call_output\", \"namespace\": \"agent\", \"call_id\": \"call_1\", \"output\": %q } ], \"counter\": 9007199254740993 } ", strings.Repeat("tool output to preserve ", 6000)))
-	plan := biz.PrepareChunkedRequestBody(body)
+	service.systemService = biz.NewSystemService(biz.SystemServiceParams{Ent: client, RequestBodyZstd: true})
+	plan := service.systemService.PrepareChunkedRequestBody(body, service.systemService.StoragePolicyOrDefault(ctx))
 	require.NotNil(t, plan)
 	tx, err := client.Tx(ctx)
 	require.NoError(t, err)
@@ -82,6 +84,7 @@ func TestBackupChunkedRequestBodiesRoundTrip(t *testing.T) {
 
 	target, targetService, targetCtx := setupBackupTestWithDSN(t, "file:chunked-backup-target?mode=memory&_fk=1")
 	defer target.Close()
+	targetService.systemService = biz.NewSystemService(biz.SystemServiceParams{Ent: target, RequestBodyZstd: true})
 	createBackupTestProject(t, target, targetCtx, "Unrelated", "changes target IDs")
 	targetProject := createBackupTestProject(t, target, targetCtx, project.Name, "target")
 	require.NotEqual(t, project.ID, targetProject.ID)
@@ -101,6 +104,7 @@ func TestBackupChunkedRequestBodiesRoundTrip(t *testing.T) {
 	require.Equal(t, compact.Bytes(), []byte(executionBody))
 	chunks := target.RequestBodyChunk.Query().CountX(targetCtx)
 	refs := target.RequestBodyChunkRef.Query().CountX(targetCtx)
+	require.True(t, target.RequestBodyChunk.Query().Where(requestbodychunk.EncodingEQ(1)).ExistX(targetCtx))
 	require.NoError(t, targetService.Restore(targetCtx, bytes.NewReader(data), opts))
 	require.Equal(t, 1, target.Request.Query().CountX(targetCtx))
 	require.Equal(t, 1, target.RequestExecution.Query().CountX(targetCtx))

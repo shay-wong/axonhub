@@ -826,7 +826,7 @@ func (s *LoadBalancedSelector) selectCandidates(ctx context.Context, req *llm.Re
 	}
 	if pinned != nil {
 		fallbackCount := max(requiredCount-1, 0)
-		fallbackCandidates := s.sortCandidates(ctx, loadBalancer, remaining, req, fallbackCount, requiredCount, false)
+		fallbackCandidates := s.sortCandidatesWithCursor(ctx, loadBalancer, remaining, req, fallbackCount, requiredCount, false, false)
 		result := make([]*ChannelModelsCandidate, 0, 1+len(fallbackCandidates))
 		result = append(result, pinned)
 		result = append(result, fallbackCandidates...)
@@ -839,7 +839,7 @@ func (s *LoadBalancedSelector) selectCandidates(ctx context.Context, req *llm.Re
 		return result, nil
 	}
 
-	preferred := s.sortCandidates(ctx, loadBalancer, candidates, req, requiredCount, requiredCount, !selectAll)
+	preferred := s.sortCandidatesWithCursor(ctx, loadBalancer, candidates, req, requiredCount, requiredCount, !selectAll, true)
 	return append(preferred, quotaFallbackCandidates(lastResort, preferred, quotaFallbackLimit(retryPolicy))...), nil
 }
 
@@ -967,13 +967,34 @@ func (s *LoadBalancedSelector) sortCandidates(
 	sortTopK int,
 	trackSelection bool,
 ) []*ChannelModelsCandidate {
+	return s.sortCandidatesWithCursor(ctx, loadBalancer, candidates, req, requiredCount, sortTopK, trackSelection, trackSelection)
+}
+
+func (s *LoadBalancedSelector) sortCandidatesWithCursor(
+	ctx context.Context,
+	loadBalancer *LoadBalancer,
+	candidates []*ChannelModelsCandidate,
+	req *llm.Request,
+	requiredCount int,
+	// sortTopK stays the retry-policy size even when fewer candidates are
+	// required: the partial sort orders tied scores differently for each k.
+	sortTopK int,
+	trackSelection bool,
+	advanceCursor bool,
+) []*ChannelModelsCandidate {
 	if requiredCount <= 0 {
 		return nil
 	}
 
 	if len(candidates) <= 1 {
-		if trackSelection && loadBalancer != nil && len(candidates) == 1 && !shouldSkipHealthStateTracking(ctx) {
-			loadBalancer.TrackSelection(candidates[0])
+		if loadBalancer != nil && len(candidates) == 1 {
+			if trackSelection {
+				if !shouldSkipHealthStateTracking(ctx) {
+					loadBalancer.TrackModelSelection(req.Model, candidates[0])
+				}
+			} else if advanceCursor {
+				loadBalancer.advanceRoundRobinCursor(req.Model, candidates[0])
+		}
 		}
 		return candidates
 	}
@@ -1021,7 +1042,7 @@ func (s *LoadBalancedSelector) sortCandidates(
 		if loadBalancer == nil {
 			sortedCandidates = uniqueGroup
 		} else {
-			sortedCandidates = loadBalancer.SortWithoutTracking(ctx, uniqueGroup, req.Model, useStream, sortTopK)
+			sortedCandidates = loadBalancer.sortForGroup(ctx, uniqueGroup, req.Model, useStream, sortTopK, advanceCursor && len(result) == 0)
 		}
 
 		for _, candidate := range sortedCandidates {

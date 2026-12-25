@@ -26,15 +26,21 @@ func (t *InboundTransformer) TransformStream(
 		return mapResponseFunctionNames(resp, false), nil
 	})
 	return &responsesInboundStream{
-		source:                     stream,
-		ctx:                        ctx,
-		toolCalls:                  make(map[int]*llm.ToolCall),
-		transformerMetadata:        make(map[string]any),
-		pendingReasoning:           make(map[string][]string),
-		pendingReasoningSignatures: make(map[string]string),
-		completedReasoningItems:    make(map[string]bool),
-		queuedReasoningItems:       make(map[string]bool),
+		source:              stream,
+		ctx:                 ctx,
+		toolCalls:           make(map[int]*llm.ToolCall),
+		transformerMetadata: make(map[string]any),
+		reasoningItems:      make(map[string]*reasoningItemState),
 	}, nil
+}
+
+// Responses can interleave summaries and finish reasoning items in any order.
+type reasoningItemState struct {
+	id          string
+	legacyID    string // Optional delta.ID on signatures without Responses item metadata.
+	outputIndex int
+	summary     strings.Builder
+	signature   strings.Builder
 }
 
 // responsesInboundStream implements the stateful stream transformation.
@@ -45,25 +51,18 @@ type responsesInboundStream struct {
 	ctx    context.Context
 
 	// State tracking
-	hasStarted              bool
-	hasResponseCreated      bool
-	hasMessageItemStarted   bool
-	hasReasoningItemStarted bool
-	hasReasoningSummaryPart bool
-	hasContentPartStarted   bool
-	currentContentPartType  string
-	hasFinished             bool
-	responseCompleted       bool
-	terminalEventType       StreamEventType
-	incompleteDetails       *ResponseIncompleteDetails
-	pendingAnnotations      []llm.Annotation
+	hasStarted            bool
+	hasResponseCreated    bool
+	hasMessageItemStarted bool
+	hasContentPartStarted bool
+	hasFinished           bool
+	responseCompleted     bool
+	pendingAnnotations    []llm.Annotation
 
 	// Response metadata
-	responseID         string
-	model              string
-	createdAt          int64
-	previousResponseID *string
-	serviceTier        string
+	responseID string
+	model      string
+	createdAt  int64
 
 	// Content tracking
 	outputIndex    int
@@ -72,16 +71,9 @@ type responsesInboundStream struct {
 	currentItemID  string
 
 	// Content accumulation for items (used for emitting done events)
-	currentContentPart            strings.Builder
-	accumulatedReasoning          strings.Builder
-	accumulatedReasoningSignature strings.Builder
-	currentReasoningSourceID      string
-	messageContentItems           []Item
-	pendingReasoning              map[string][]string
-	pendingReasoningSignatures    map[string]string
-	pendingReasoningOrder         []string
-	completedReasoningItems       map[string]bool
-	queuedReasoningItems          map[string]bool
+	accumulatedText strings.Builder
+	reasoningItems  map[string]*reasoningItemState
+	reasoningOrder  []string
 
 	// Tool call tracking
 	toolCalls           map[int]*llm.ToolCall
@@ -117,9 +109,8 @@ func (s *responsesInboundStream) enqueueEvent(ev *StreamEvent) error {
 	}
 
 	streamEvent := &httpclient.StreamEvent{
-		Type:       string(ev.Type),
-		Data:       eventData,
-		StatusCode: ev.StatusCode,
+		Type: string(ev.Type),
+		Data: eventData,
 	}
 	s.attachResponseHeaders(streamEvent)
 
@@ -142,20 +133,21 @@ func (s *responsesInboundStream) Next() bool {
 		return true
 	}
 
+	// Once a terminal outcome is emitted, do not convert a later source error
+	// into a second terminal event.
+	if s.responseCompleted {
+		return false
+	}
+
 	// Clear the queue and reset index for new events
 	s.eventQueue = nil
 	s.queueIndex = 0
 
 	// Try to get the next chunk from source
 	if !s.source.Next() {
-		// Keep the source error available for persistence without emitting a
-		// second terminal event after the client already received the outcome.
-		if s.responseCompleted {
-			return false
-		}
-		if s.err == nil && !s.errorEventEmitted && s.source.Err() == nil && s.hasFinished && !s.responseCompleted {
+		if s.err == nil && !s.errorEventEmitted && s.source.Err() == nil && s.hasFinished {
 			if err := s.enqueueTerminalResponse(); err != nil {
-				s.err = fmt.Errorf("failed to enqueue terminal response event: %w", err)
+				s.err = err
 				return false
 			}
 			return s.Next()
@@ -208,33 +200,23 @@ func (s *responsesInboundStream) Next() bool {
 		return s.Next()
 	}
 
-	// Keep the latest non-empty snapshot so terminal metadata can correct values
-	// emitted by earlier chunks.
-	if chunk.ID != "" {
+	// Initialize response metadata from first chunk
+	if s.responseID == "" && chunk.ID != "" {
 		s.responseID = chunk.ID
 	}
 
-	if chunk.Model != "" {
+	if s.model == "" && chunk.Model != "" {
 		s.model = chunk.Model
 	}
 
-	if chunk.Created != 0 {
+	// Track createdAt
+	if s.createdAt == 0 && chunk.Created != 0 {
 		s.createdAt = chunk.Created
-	}
-	if chunk.PreviousResponseID != nil {
-		s.previousResponseID = chunk.PreviousResponseID
 	}
 
 	// Track usage
 	if chunk.Usage != nil {
 		s.usage = chunk.Usage
-	}
-
-	if chunk.ServiceTier != "" {
-		s.serviceTier = chunk.ServiceTier
-		if s.aggregator != nil {
-			s.aggregator.serviceTier = chunk.ServiceTier
-		}
 	}
 
 	if len(chunk.TransformerMetadata) > 0 {
@@ -246,16 +228,12 @@ func (s *responsesInboundStream) Next() bool {
 		s.hasResponseCreated = true
 
 		response := &Response{
-			Object:             "response",
-			ID:                 s.responseID,
-			Model:              s.model,
-			CreatedAt:          s.createdAt,
-			Status:             lo.ToPtr("in_progress"),
-			Output:             []Item{},
-			PreviousResponseID: s.previousResponseID,
-		}
-		if s.serviceTier != "" {
-			response.ServiceTier = lo.ToPtr(s.serviceTier)
+			Object:    "response",
+			ID:        s.responseID,
+			Model:     s.model,
+			CreatedAt: s.createdAt,
+			Status:    lo.ToPtr("in_progress"),
+			Output:    []Item{},
 		}
 
 		if s.usage != nil {
@@ -280,13 +258,6 @@ func (s *responsesInboundStream) Next() bool {
 			return false
 		}
 	}
-	if chunk.Error != nil {
-		if err := s.emitStreamErrorEvent(chunk.Error); err != nil {
-			s.err = fmt.Errorf("failed to emit upstream error event: %w", err)
-			return false
-		}
-		return s.Next()
-	}
 
 	// Process choices
 	if _, ok := chunk.TransformerMetadata[responsesWebSearchCallsTransformerMetadataKey]; ok {
@@ -298,17 +269,8 @@ func (s *responsesInboundStream) Next() bool {
 	if len(chunk.Choices) > 0 {
 		choice := chunk.Choices[0]
 
-		// Handle reasoning content (thinking) delta
-		if choice.Delta != nil && choice.Delta.ReasoningContent != nil && *choice.Delta.ReasoningContent != "" {
-			if err := s.handleReasoningContent(choice.Delta.ReasoningContent, chunk.TransformerMetadata); err != nil {
-				s.err = err
-				return false
-			}
-		}
-
-		// Handle encrypted reasoning content delta (stored in ReasoningSignature)
-		if choice.Delta != nil && choice.Delta.ReasoningSignature != nil && *choice.Delta.ReasoningSignature != "" {
-			if err := s.handleReasoningSignature(choice.Delta, chunk.TransformerMetadata); err != nil {
+		if choice.Delta != nil {
+			if err := s.handleReasoningDelta(choice.Delta, chunk.TransformerMetadata); err != nil {
 				s.err = err
 				return false
 			}
@@ -328,28 +290,8 @@ func (s *responsesInboundStream) Next() bool {
 				return false
 			}
 		}
-		if choice.Message != nil && choice.Message.Refusal != "" {
-			if err := s.handleRefusalContent(choice.Message.Refusal); err != nil {
-				s.err = err
-				return false
-			}
-		}
-		if choice.Delta != nil && choice.Delta.Refusal != "" {
-			if err := s.handleRefusalContent(choice.Delta.Refusal); err != nil {
-				s.err = err
-				return false
-			}
-		}
 		if choice.Delta != nil && len(choice.Delta.Content.MultipleContent) > 0 {
 			if err := s.handleCompactionContent(choice.Delta.Content.MultipleContent); err != nil {
-				s.err = err
-				return false
-			}
-		}
-
-		// Handle server-backed content items such as tool_search_call/tool_search_output.
-		if choice.Delta != nil && len(choice.Delta.Content.MultipleContent) > 0 {
-			if err := s.handleServerContentParts(choice.Delta.Content.MultipleContent); err != nil {
 				s.err = err
 				return false
 			}
@@ -366,23 +308,19 @@ func (s *responsesInboundStream) Next() bool {
 		// Handle finish reason
 		if choice.FinishReason != nil && !s.hasFinished {
 			s.hasFinished = true
-			s.terminalEventType = StreamEventTypeResponseCompleted
+
+			// Map the finish_reason to the final Responses status and event type.
 			switch *choice.FinishReason {
 			case "length":
-				s.terminalEventType = StreamEventTypeResponseIncomplete
-				s.incompleteDetails = &ResponseIncompleteDetails{Reason: "max_output_tokens"}
+				s.aggregator.status = "incomplete"
+				s.aggregator.incompleteDetails = &ResponseIncompleteDetails{Reason: "max_output_tokens"}
 			case "content_filter":
-				s.terminalEventType = StreamEventTypeResponseIncomplete
-				s.incompleteDetails = &ResponseIncompleteDetails{Reason: "content_filter"}
-			case "cancelled", "canceled":
-				s.terminalEventType = StreamEventTypeResponseCancelled
+				s.aggregator.status = "incomplete"
+				s.aggregator.incompleteDetails = &ResponseIncompleteDetails{Reason: "content_filter"}
 			case "error":
-				s.terminalEventType = StreamEventTypeResponseFailed
-			}
-
-			if err := s.flushPendingReasoning(); err != nil {
-				s.err = err
-				return false
+				s.aggregator.status = "failed"
+			case "cancelled", "canceled":
+				s.aggregator.status = "cancelled"
 			}
 
 			// Close any open content parts
@@ -408,7 +346,7 @@ func (s *responsesInboundStream) Next() bool {
 	// stream end.
 	if chunk.Usage.HasRealCounts() && s.hasFinished && !s.responseCompleted {
 		if err := s.enqueueTerminalResponse(); err != nil {
-			s.err = fmt.Errorf("failed to enqueue terminal response event: %w", err)
+			s.err = err
 			return false
 		}
 	}
@@ -417,39 +355,15 @@ func (s *responsesInboundStream) Next() bool {
 	return s.Next()
 }
 
+// enqueueTerminalResponse serves both the final usage chunk and clean stream end.
 func (s *responsesInboundStream) enqueueTerminalResponse() error {
-	eventType := s.terminalEventType
-	status := "completed"
-	if eventType == "" {
-		eventType = StreamEventTypeResponseCompleted
+	if s.aggregator.status == "" || s.aggregator.status == "in_progress" {
+		s.aggregator.status = "completed"
 	}
-
-	switch eventType {
-	case StreamEventTypeResponseFailed:
-		status = "failed"
-	case StreamEventTypeResponseIncomplete:
-		status = "incomplete"
-	case StreamEventTypeResponseCancelled:
-		status = "canceled"
-	}
-
-	s.aggregator.status = status
 	if err := s.emitWebSearchItems(true); err != nil {
 		return err
 	}
-	s.responseCompleted = true
 	response := s.aggregator.buildResponse()
-	response.ID = s.responseID
-	response.Model = s.model
-	response.CreatedAt = s.createdAt
-	response.PreviousResponseID = s.previousResponseID
-	if s.serviceTier != "" {
-		response.ServiceTier = lo.ToPtr(s.serviceTier)
-	}
-	response.IncompleteDetails = s.incompleteDetails
-	if eventType == StreamEventTypeResponseFailed && response.Error == nil {
-		response.Error = &Error{Type: "server_error", Code: "response_failed", Message: "upstream response failed"}
-	}
 	if s.usage != nil {
 		response.Usage = ConvertLLMUsageToResponsesUsage(s.usage)
 	}
@@ -472,7 +386,19 @@ func (s *responsesInboundStream) enqueueTerminalResponse() error {
 		}
 	}
 
-	return s.enqueueEvent(&StreamEvent{Type: eventType, Response: response})
+	eventType := StreamEventTypeResponseCompleted
+	switch s.aggregator.status {
+	case "failed":
+		eventType = StreamEventTypeResponseFailed
+	case "incomplete":
+		eventType = StreamEventTypeResponseIncomplete
+	}
+	// Cancellation keeps the existing response.completed compatibility format.
+	if err := s.enqueueEvent(&StreamEvent{Type: eventType, Response: response}); err != nil {
+		return fmt.Errorf("failed to enqueue terminal response: %w", err)
+	}
+	s.responseCompleted = true
+	return nil
 }
 
 // Assign an output slot when a search first becomes visible, even if the
@@ -481,7 +407,7 @@ func (s *responsesInboundStream) emitWebSearchItems(final bool) error {
 	for _, call := range getResponseWebSearchCallsFromMetadata(s.transformerMetadata) {
 		index, seen := s.searchIndexes[call.ID]
 		if !seen {
-			if err := s.closeContentBeforeTool(); err != nil {
+			if err := s.closeMessageAndReasoningItems(); err != nil {
 				return err
 			}
 			index = s.outputIndex
@@ -603,34 +529,97 @@ func getResponsesReasoningItemMetadata(metadata map[string]any) (responsesReason
 	return item, item.ID != ""
 }
 
-func (s *responsesInboundStream) handleReasoningContent(content *string, metadata map[string]any) error {
-	sourceID := ""
-	if item, ok := getResponsesReasoningItemMetadata(metadata); ok {
-		sourceID = item.ID
-	}
-	if sourceID != "" {
-		s.queueReasoningItem(sourceID)
-		s.pendingReasoning[sourceID] = append(s.pendingReasoning[sourceID], *content)
+func (s *responsesInboundStream) handleReasoningDelta(delta *llm.Message, metadata map[string]any) error {
+	content := lo.FromPtr(delta.ReasoningContent)
+	signature := lo.FromPtr(delta.ReasoningSignature)
+	if content == "" && signature == "" {
 		return nil
 	}
 
-	return s.emitReasoningContent(content, sourceID)
-}
-
-func (s *responsesInboundStream) emitReasoningContent(content *string, sourceID string) error {
-
-	if err := s.ensureReasoningItemStarted(sourceID); err != nil {
+	meta, scoped := getResponsesReasoningItemMetadata(metadata)
+	legacyID := ""
+	if !scoped && content == "" {
+		legacyID = delta.ID
+	}
+	item, err := s.ensureReasoningItem(meta.ID, legacyID)
+	if err != nil {
 		return err
 	}
 
-	// Start reasoning summary part only when we actually have summary text.
-	if !s.hasReasoningSummaryPart {
-		s.hasReasoningSummaryPart = true
+	if content != "" {
+		if err := s.emitReasoningContent(item, content); err != nil {
+			return err
+		}
+	}
 
+	if signature == "" {
+		return nil
+	}
+	if scoped {
+		// An item-level encrypted blob replaces any provisional value.
+		item.signature.Reset()
+	}
+	item.signature.WriteString(signature)
+	standalone := !scoped && delta.ID == "" && delta.ReasoningContent == nil
+	if (scoped && meta.Done) || standalone {
+		return s.closeReasoningItem(meta.ID)
+	}
+	return nil
+}
+
+func (s *responsesInboundStream) ensureReasoningItem(sourceID, legacyID string) (*reasoningItemState, error) {
+	// The empty key keeps unscoped fragments separate from Responses items.
+	// Only two distinct, explicit legacy IDs imply a new unscoped block.
+	if item := s.reasoningItems[sourceID]; item != nil {
+		if legacyID == "" || item.legacyID == "" || item.legacyID == legacyID {
+			return item, nil
+		}
+		if err := s.closeReasoningItem(sourceID); err != nil {
+			return nil, err
+		}
+	}
+
+	if len(s.reasoningItems) == 0 {
+		if err := s.closeCurrentOutputItem(); err != nil {
+			return nil, err
+		}
+	}
+
+	// Reserve the output slot when publishing the item, before its signature
+	// is known. Another item may complete first.
+	item := &reasoningItemState{id: sourceID, legacyID: legacyID, outputIndex: s.outputIndex}
+	if item.id == "" {
+		item.id = legacyID
+	}
+	if item.id == "" {
+		item.id = generateItemID()
+	}
+	s.outputIndex++
+	s.reasoningItems[sourceID] = item
+	s.reasoningOrder = append(s.reasoningOrder, sourceID)
+
+	err := s.enqueueEvent(&StreamEvent{
+		Type:        StreamEventTypeOutputItemAdded,
+		OutputIndex: item.outputIndex,
+		Item: &Item{
+			ID:      item.id,
+			Type:    "reasoning",
+			Status:  lo.ToPtr("in_progress"),
+			Summary: []ReasoningSummary{},
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to enqueue output_item.added event: %w", err)
+	}
+	return item, nil
+}
+
+func (s *responsesInboundStream) emitReasoningContent(item *reasoningItemState, content string) error {
+	if item.summary.Len() == 0 {
 		err := s.enqueueEvent(&StreamEvent{
 			Type:         StreamEventTypeReasoningSummaryPartAdded,
-			ItemID:       &s.currentItemID,
-			OutputIndex:  s.outputIndex,
+			ItemID:       &item.id,
+			OutputIndex:  item.outputIndex,
 			SummaryIndex: lo.ToPtr(0),
 			Part:         &StreamEventContentPart{Type: "summary_text"},
 		})
@@ -639,245 +628,36 @@ func (s *responsesInboundStream) emitReasoningContent(content *string, sourceID 
 		}
 	}
 
-	// Accumulate reasoning content
-	s.accumulatedReasoning.WriteString(*content)
-
-	// Emit reasoning_summary_text.delta
+	item.summary.WriteString(content)
 	err := s.enqueueEvent(&StreamEvent{
 		Type:         StreamEventTypeReasoningSummaryTextDelta,
-		ItemID:       &s.currentItemID,
-		OutputIndex:  s.outputIndex,
+		ItemID:       &item.id,
+		OutputIndex:  item.outputIndex,
 		SummaryIndex: lo.ToPtr(0),
-		Delta:        *content,
+		Delta:        content,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to enqueue reasoning_summary_text.delta event: %w", err)
 	}
-
 	return nil
 }
 
-func (s *responsesInboundStream) handleServerContentParts(parts []llm.MessageContentPart) error {
-	var items []Item
-	for _, part := range parts {
-		if part.Type != "tool_search_call" && part.Type != "tool_search_output" {
+func (s *responsesInboundStream) closeOpenReasoningItems() error {
+	// Items without encrypted content never receive a signature chunk.
+	for _, id := range s.reasoningOrder {
+		if s.reasoningItems[id] == nil {
 			continue
 		}
-		if len(part.ServerBlock) == 0 {
-			continue
-		}
-
-		var item Item
-		if err := json.Unmarshal(part.ServerBlock, &item); err != nil {
-			continue
-		}
-		items = append(items, item)
-	}
-
-	if len(items) == 0 {
-		return nil
-	}
-	if err := s.flushPendingReasoning(); err != nil {
-		return err
-	}
-
-	if err := s.closeCurrentContentPart(); err != nil {
-		return err
-	}
-
-	if err := s.closeCurrentOutputItem(); err != nil {
-		return err
-	}
-
-	for _, item := range items {
-		addedItem := item
-		addedItem.Status = lo.ToPtr("in_progress")
-
-		if err := s.enqueueEvent(&StreamEvent{
-			Type:        StreamEventTypeOutputItemAdded,
-			OutputIndex: s.outputIndex,
-			Item:        &addedItem,
-		}); err != nil {
-			return fmt.Errorf("failed to enqueue output_item.added event: %w", err)
-		}
-
-		doneItem := item
-		doneItem.Status = lo.ToPtr("completed")
-
-		if err := s.enqueueEvent(&StreamEvent{
-			Type:        StreamEventTypeOutputItemDone,
-			OutputIndex: s.outputIndex,
-			Item:        &doneItem,
-		}); err != nil {
-			return fmt.Errorf("failed to enqueue output_item.done event: %w", err)
-		}
-
-		s.outputIndex++
-	}
-
-	return nil
-}
-
-func (s *responsesInboundStream) handleReasoningSignature(delta *llm.Message, metadata map[string]any) error {
-	sourceID := delta.ID
-	itemMetadata, itemScoped := getResponsesReasoningItemMetadata(metadata)
-	if itemScoped {
-		sourceID = itemMetadata.ID
-		s.queueReasoningItem(sourceID)
-		s.pendingReasoningSignatures[sourceID] = *delta.ReasoningSignature
-		if itemMetadata.Done {
-			s.completedReasoningItems[sourceID] = true
-			return s.flushCompletedReasoningItems()
-		}
-		return nil
-	}
-	if sourceID != "" {
-		if contents, ok := s.pendingReasoning[sourceID]; ok {
-			for _, content := range contents {
-				if err := s.emitReasoningContent(lo.ToPtr(content), sourceID); err != nil {
-					return err
-				}
-			}
-			delete(s.pendingReasoning, sourceID)
-			s.removePendingReasoningID(sourceID)
-		}
-	}
-
-	if err := s.ensureReasoningItemStarted(sourceID); err != nil {
-		return err
-	}
-
-	s.accumulatedReasoningSignature.WriteString(*delta.ReasoningSignature)
-
-	// OpenAI Responses encrypted_content is emitted as an opaque item-level blob,
-	// not as a text-style delta. Close the item immediately so consecutive
-	// reasoning blobs from separate upstream items are not concatenated.
-	if sourceID == "" && delta.ReasoningContent == nil {
-		return s.closeReasoningItem()
-	}
-
-	return nil
-}
-
-func (s *responsesInboundStream) queueReasoningItem(sourceID string) {
-	if s.queuedReasoningItems[sourceID] {
-		return
-	}
-	s.queuedReasoningItems[sourceID] = true
-	s.pendingReasoningOrder = append(s.pendingReasoningOrder, sourceID)
-}
-
-func (s *responsesInboundStream) removePendingReasoningID(sourceID string) {
-	for i, id := range s.pendingReasoningOrder {
-		if id == sourceID {
-			s.pendingReasoningOrder = append(s.pendingReasoningOrder[:i], s.pendingReasoningOrder[i+1:]...)
-			return
-		}
-	}
-}
-
-func (s *responsesInboundStream) flushPendingReasoning() error {
-	for len(s.pendingReasoningOrder) > 0 {
-		sourceID := s.pendingReasoningOrder[0]
-		if err := s.emitPendingReasoningItem(sourceID); err != nil {
+		if err := s.closeReasoningItem(id); err != nil {
 			return err
 		}
-		s.pendingReasoningOrder = s.pendingReasoningOrder[1:]
 	}
 	return nil
 }
 
-func (s *responsesInboundStream) flushCompletedReasoningItems() error {
-	for len(s.pendingReasoningOrder) > 0 {
-		sourceID := s.pendingReasoningOrder[0]
-		if !s.completedReasoningItems[sourceID] {
-			return nil
-		}
-		if err := s.emitPendingReasoningItem(sourceID); err != nil {
-			return err
-		}
-		s.pendingReasoningOrder = s.pendingReasoningOrder[1:]
-	}
-	return nil
-}
-
-func (s *responsesInboundStream) emitPendingReasoningItem(sourceID string) error {
-	for _, content := range s.pendingReasoning[sourceID] {
-		if err := s.emitReasoningContent(lo.ToPtr(content), sourceID); err != nil {
-			return err
-		}
-	}
-	if signature, ok := s.pendingReasoningSignatures[sourceID]; ok {
-		if err := s.ensureReasoningItemStarted(sourceID); err != nil {
-			return err
-		}
-		s.accumulatedReasoningSignature.Reset()
-		s.accumulatedReasoningSignature.WriteString(signature)
-	}
-	if err := s.closeReasoningItem(); err != nil {
+func (s *responsesInboundStream) handleTextContent(content *string) error {
+	if err := s.closeOpenReasoningItems(); err != nil {
 		return err
-	}
-	delete(s.pendingReasoning, sourceID)
-	delete(s.pendingReasoningSignatures, sourceID)
-	delete(s.completedReasoningItems, sourceID)
-	delete(s.queuedReasoningItems, sourceID)
-	return nil
-}
-
-func (s *responsesInboundStream) ensureReasoningItemStarted(sourceID string) error {
-	// Start reasoning output item if not started.
-	if s.hasReasoningItemStarted {
-		if sourceID == "" || s.currentReasoningSourceID == "" || s.currentReasoningSourceID == sourceID {
-			return nil
-		}
-
-		if err := s.closeReasoningItem(); err != nil {
-			return err
-		}
-	}
-
-	// Close any previous output item.
-	if err := s.closeCurrentOutputItem(); err != nil {
-		return err
-	}
-
-	s.hasReasoningItemStarted = true
-	s.hasReasoningSummaryPart = false
-	s.currentReasoningSourceID = sourceID
-
-	s.currentItemID = sourceID
-	if s.currentItemID == "" {
-		s.currentItemID = generateItemID()
-	}
-	item := &Item{
-		ID:      s.currentItemID,
-		Type:    "reasoning",
-		Status:  lo.ToPtr("in_progress"),
-		Summary: []ReasoningSummary{},
-	}
-
-	err := s.enqueueEvent(&StreamEvent{
-		Type:        StreamEventTypeOutputItemAdded,
-		OutputIndex: s.outputIndex,
-		Item:        item,
-	})
-	if err != nil {
-		return fmt.Errorf("failed to enqueue output_item.added event: %w", err)
-	}
-
-	return nil
-}
-
-func (s *responsesInboundStream) ensureMessageItem() error {
-	if err := s.flushPendingReasoning(); err != nil {
-		return err
-	}
-
-	// Close reasoning item if it was started
-	if s.hasReasoningItemStarted {
-		if err := s.closeReasoningItem(); err != nil {
-			return err
-		}
 	}
 
 	// Start message output item if not started
@@ -902,23 +682,9 @@ func (s *responsesInboundStream) ensureMessageItem() error {
 		}
 	}
 
-	return nil
-}
-
-func (s *responsesInboundStream) handleTextContent(content *string) error {
-	if err := s.ensureMessageItem(); err != nil {
-		return err
-	}
-	if s.hasContentPartStarted && s.currentContentPartType != "output_text" {
-		if err := s.closeCurrentContentPart(); err != nil {
-			return err
-		}
-	}
-
 	// Start content part if not started
 	if !s.hasContentPartStarted {
 		s.hasContentPartStarted = true
-		s.currentContentPartType = "output_text"
 
 		textPartItems, _ := attachAnnotationsToFirstTextItem([]Item{{
 			Type:        "output_text",
@@ -942,8 +708,8 @@ func (s *responsesInboundStream) handleTextContent(content *string) error {
 		// Keep pendingAnnotations until output_item.done so the final message item preserves them.
 	}
 
-	// Accumulate the active content part.
-	s.currentContentPart.WriteString(*content)
+	// Accumulate text content
+	s.accumulatedText.WriteString(*content)
 
 	// Emit output_text.delta
 	err := s.enqueueEvent(&StreamEvent{
@@ -960,50 +726,10 @@ func (s *responsesInboundStream) handleTextContent(content *string) error {
 	return nil
 }
 
-func (s *responsesInboundStream) handleRefusalContent(refusal string) error {
-	if err := s.ensureMessageItem(); err != nil {
-		return err
-	}
-	if s.hasContentPartStarted && s.currentContentPartType != "refusal" {
-		if err := s.closeCurrentContentPart(); err != nil {
-			return err
-		}
-	}
-	if !s.hasContentPartStarted {
-		s.hasContentPartStarted = true
-		s.currentContentPartType = "refusal"
-		if err := s.enqueueEvent(&StreamEvent{
-			Type:         StreamEventTypeContentPartAdded,
-			ItemID:       &s.currentItemID,
-			OutputIndex:  s.outputIndex,
-			ContentIndex: &s.contentIndex,
-			Part:         &StreamEventContentPart{Type: "refusal", Refusal: lo.ToPtr("")},
-		}); err != nil {
-			return fmt.Errorf("failed to enqueue refusal content_part.added event: %w", err)
-		}
-	}
-
-	s.currentContentPart.WriteString(refusal)
-	if err := s.enqueueEvent(&StreamEvent{
-		Type:         StreamEventTypeRefusalDelta,
-		ItemID:       &s.currentItemID,
-		OutputIndex:  s.outputIndex,
-		ContentIndex: &s.contentIndex,
-		Delta:        refusal,
-	}); err != nil {
-		return fmt.Errorf("failed to enqueue refusal.delta event: %w", err)
-	}
-
-	return nil
-}
-
 func (s *responsesInboundStream) handleCompactionContent(parts []llm.MessageContentPart) error {
 	for _, part := range parts {
 		if (part.Type != "compaction" && part.Type != "compaction_summary") || part.Compact == nil {
 			continue
-		}
-		if err := s.flushPendingReasoning(); err != nil {
-			return err
 		}
 
 		if err := s.closeCurrentOutputItem(); err != nil {
@@ -1031,30 +757,15 @@ func (s *responsesInboundStream) handleCompactionContent(parts []llm.MessageCont
 	return nil
 }
 
-func (s *responsesInboundStream) closeContentBeforeTool() error {
-	if err := s.flushPendingReasoning(); err != nil {
+func (s *responsesInboundStream) closeMessageAndReasoningItems() error {
+	if err := s.closeMessageItem(); err != nil {
 		return err
 	}
-
-	// Close message item if it was started
-	if s.hasMessageItemStarted {
-		if err := s.closeMessageItem(); err != nil {
-			return err
-		}
-	}
-
-	// Close reasoning item if it was started
-	if s.hasReasoningItemStarted {
-		if err := s.closeReasoningItem(); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return s.closeOpenReasoningItems()
 }
 
 func (s *responsesInboundStream) handleToolCalls(toolCalls []llm.ToolCall) error {
-	if err := s.closeContentBeforeTool(); err != nil {
+	if err := s.closeMessageAndReasoningItems(); err != nil {
 		return err
 	}
 	if s.toolCallItemStarted == nil {
@@ -1261,22 +972,18 @@ func (s *responsesInboundStream) handleCustomToolCallDelta(tc llm.ToolCall) erro
 	return nil
 }
 
-func (s *responsesInboundStream) closeReasoningItem() error {
-	if !s.hasReasoningItemStarted {
-		return nil
-	}
-
-	s.hasReasoningItemStarted = false
-	fullReasoning := s.accumulatedReasoning.String()
-	hadSummaryPart := s.hasReasoningSummaryPart
+func (s *responsesInboundStream) closeReasoningItem(sourceID string) error {
+	state := s.reasoningItems[sourceID]
+	fullReasoning := state.summary.String()
+	hadSummaryPart := fullReasoning != ""
 
 	// Emit reasoning summary done events only if we started the summary part.
 	if hadSummaryPart {
 		// Emit reasoning_summary_text.done with accumulated text
 		err := s.enqueueEvent(&StreamEvent{
 			Type:         StreamEventTypeReasoningSummaryTextDone,
-			ItemID:       &s.currentItemID,
-			OutputIndex:  s.outputIndex,
+			ItemID:       &state.id,
+			OutputIndex:  state.outputIndex,
 			SummaryIndex: lo.ToPtr(0),
 			Text:         fullReasoning,
 		})
@@ -1287,8 +994,8 @@ func (s *responsesInboundStream) closeReasoningItem() error {
 		// Emit reasoning_summary_part.done
 		err = s.enqueueEvent(&StreamEvent{
 			Type:         StreamEventTypeReasoningSummaryPartDone,
-			ItemID:       &s.currentItemID,
-			OutputIndex:  s.outputIndex,
+			ItemID:       &state.id,
+			OutputIndex:  state.outputIndex,
 			SummaryIndex: lo.ToPtr(0),
 			Part: &StreamEventContentPart{
 				Type: "summary_text",
@@ -1300,14 +1007,9 @@ func (s *responsesInboundStream) closeReasoningItem() error {
 		}
 	}
 
-	s.hasReasoningSummaryPart = false
-
-	// Emit output_item.done with complete reasoning item
 	var encryptedContent *string
-
-	if s.accumulatedReasoningSignature.Len() > 0 {
-		encoded := s.accumulatedReasoningSignature.String()
-		encryptedContent = lo.ToPtr(encoded)
+	if state.signature.Len() > 0 {
+		encryptedContent = lo.ToPtr(state.signature.String())
 	}
 
 	var summary []ReasoningSummary
@@ -1321,7 +1023,7 @@ func (s *responsesInboundStream) closeReasoningItem() error {
 	}
 
 	item := Item{
-		ID:               s.currentItemID,
+		ID:               state.id,
 		Type:             "reasoning",
 		Summary:          summary,
 		EncryptedContent: encryptedContent,
@@ -1329,18 +1031,17 @@ func (s *responsesInboundStream) closeReasoningItem() error {
 
 	err := s.enqueueEvent(&StreamEvent{
 		Type:        StreamEventTypeOutputItemDone,
-		OutputIndex: s.outputIndex,
+		OutputIndex: state.outputIndex,
 		Item:        &item,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to enqueue output_item.done event: %w", err)
 	}
 
-	s.outputIndex++
-	s.accumulatedReasoning.Reset()
-	s.accumulatedReasoningSignature.Reset()
-	s.currentReasoningSourceID = ""
-
+	delete(s.reasoningItems, sourceID)
+	if len(s.reasoningItems) == 0 {
+		s.reasoningOrder = nil
+	}
 	return nil
 }
 
@@ -1350,6 +1051,7 @@ func (s *responsesInboundStream) closeMessageItem() error {
 	}
 
 	s.hasMessageItemStarted = false
+	fullText := s.accumulatedText.String()
 
 	// Close content part first
 	if err := s.closeCurrentContentPart(); err != nil {
@@ -1357,14 +1059,18 @@ func (s *responsesInboundStream) closeMessageItem() error {
 	}
 
 	// Emit output_item.done with complete message content
-	contentItems := append([]Item(nil), s.messageContentItems...)
-
 	item := Item{
-		ID:      s.currentItemID,
-		Type:    "message",
-		Status:  lo.ToPtr("completed"),
-		Role:    "assistant",
-		Content: &Input{Items: contentItems},
+		ID:     s.currentItemID,
+		Type:   "message",
+		Status: lo.ToPtr("completed"),
+		Role:   "assistant",
+		Content: &Input{
+			Items: []Item{{
+				Type:        "output_text",
+				Text:        &fullText,
+				Annotations: []Annotation{},
+			}},
+		},
 	}
 	item.Content.Items, _ = attachAnnotationsToFirstTextItem(item.Content.Items, s.pendingAnnotations)
 	s.pendingAnnotations = nil
@@ -1380,7 +1086,7 @@ func (s *responsesInboundStream) closeMessageItem() error {
 
 	s.outputIndex++
 	s.contentIndex = 0
-	s.messageContentItems = nil
+	s.accumulatedText.Reset()
 
 	return nil
 }
@@ -1391,66 +1097,48 @@ func (s *responsesInboundStream) closeCurrentContentPart() error {
 	}
 
 	s.hasContentPartStarted = false
-	contentType := s.currentContentPartType
-	s.currentContentPartType = ""
-	content := s.currentContentPart.String()
+	fullText := s.accumulatedText.String()
 
-	switch contentType {
-	case "output_text":
-		if err := s.enqueueEvent(&StreamEvent{
-			Type: StreamEventTypeOutputTextDone, ItemID: &s.currentItemID, OutputIndex: s.outputIndex,
-			ContentIndex: &s.contentIndex, Text: content,
-		}); err != nil {
-			return fmt.Errorf("failed to enqueue output_text.done event: %w", err)
-		}
-		contentPartItems, _ := attachAnnotationsToFirstTextItem([]Item{{
-			Type: "output_text", Text: lo.ToPtr(content), Annotations: []Annotation{},
-		}}, s.pendingAnnotations)
-		if err := s.enqueueEvent(&StreamEvent{
-			Type: StreamEventTypeContentPartDone, ItemID: &s.currentItemID, OutputIndex: s.outputIndex,
-			ContentIndex: &s.contentIndex,
-			Part:         &StreamEventContentPart{Type: "output_text", Text: content, Annotations: contentPartItems[0].Annotations},
-		}); err != nil {
-			return fmt.Errorf("failed to enqueue content_part.done event: %w", err)
-		}
-		s.messageContentItems = append(s.messageContentItems, Item{
-			Type: "output_text", Text: lo.ToPtr(content), Annotations: []Annotation{},
-		})
-	case "refusal":
-		if err := s.enqueueEvent(&StreamEvent{
-			Type: StreamEventTypeRefusalDone, ItemID: &s.currentItemID, OutputIndex: s.outputIndex,
-			ContentIndex: &s.contentIndex, Refusal: content,
-		}); err != nil {
-			return fmt.Errorf("failed to enqueue refusal.done event: %w", err)
-		}
-		if err := s.enqueueEvent(&StreamEvent{
-			Type: StreamEventTypeContentPartDone, ItemID: &s.currentItemID, OutputIndex: s.outputIndex,
-			ContentIndex: &s.contentIndex,
-			Part:         &StreamEventContentPart{Type: "refusal", Refusal: lo.ToPtr(content)},
-		}); err != nil {
-			return fmt.Errorf("failed to enqueue refusal content_part.done event: %w", err)
-		}
-		s.messageContentItems = append(s.messageContentItems, Item{Type: "refusal", Refusal: lo.ToPtr(content)})
+	// Emit output_text.done with accumulated text
+	err := s.enqueueEvent(&StreamEvent{
+		Type:         StreamEventTypeOutputTextDone,
+		ItemID:       &s.currentItemID,
+		OutputIndex:  s.outputIndex,
+		ContentIndex: &s.contentIndex,
+		Text:         fullText,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to enqueue output_text.done event: %w", err)
 	}
-	s.currentContentPart.Reset()
-	s.contentIndex++
+
+	// Emit content_part.done with full text
+	contentPartItems, _ := attachAnnotationsToFirstTextItem([]Item{{
+		Type:        "output_text",
+		Text:        lo.ToPtr(fullText),
+		Annotations: []Annotation{},
+	}}, s.pendingAnnotations)
+
+	err = s.enqueueEvent(&StreamEvent{
+		Type:         StreamEventTypeContentPartDone,
+		ItemID:       &s.currentItemID,
+		OutputIndex:  s.outputIndex,
+		ContentIndex: &s.contentIndex,
+		Part: &StreamEventContentPart{
+			Type:        "output_text",
+			Text:        fullText,
+			Annotations: contentPartItems[0].Annotations,
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("failed to enqueue content_part.done event: %w", err)
+	}
 
 	return nil
 }
 
 func (s *responsesInboundStream) closeCurrentOutputItem() error {
-	// Close message item if open
-	if s.hasMessageItemStarted {
-		if err := s.closeMessageItem(); err != nil {
-			return err
-		}
-	}
-
-	// Close reasoning item if open
-	if s.hasReasoningItemStarted {
-		if err := s.closeReasoningItem(); err != nil {
-			return err
-		}
+	if err := s.closeMessageAndReasoningItems(); err != nil {
+		return err
 	}
 
 	// Close any open tool call items
@@ -1540,41 +1228,20 @@ func (s *responsesInboundStream) closeCurrentOutputItem() error {
 
 func (s *responsesInboundStream) emitStreamErrorEvent(err error) error {
 	code, message := classifyStreamError(err)
-	detail := llm.ErrorDetail{Type: "server_error", Code: code, Message: message}
-	var responseErr *llm.ResponseError
-	statusCode := 0
-	if errors.As(err, &responseErr) {
-		statusCode = responseErr.StatusCode
-		detail = responseErr.Detail
-		if detail.Type == "" {
-			detail.Type = "server_error"
-		}
-		if detail.Code == "" {
-			detail.Code = "stream_error"
-		}
-		if detail.Message == "" {
-			detail.Message = "upstream request failed"
-		}
-	}
 
 	if s.hasResponseCreated {
-		response := s.buildFailedResponse(detail)
+		response := s.buildFailedResponse(code, message)
 		if err := s.enqueueEvent(&StreamEvent{
-			Type:       StreamEventTypeResponseFailed,
-			StatusCode: statusCode,
-			Response:   response,
+			Type:     StreamEventTypeResponseFailed,
+			Response: response,
 		}); err != nil {
 			return err
 		}
 	} else {
-		param := lo.EmptyableToPtr(detail.Param)
 		if err := s.enqueueEvent(&StreamEvent{
-			Type:       StreamEventTypeError,
-			StatusCode: statusCode,
-			Code:       detail.Code,
-			Message:    detail.Message,
-			Param:      param,
-			RequestID:  detail.RequestID,
+			Type:    StreamEventTypeError,
+			Code:    code,
+			Message: message,
 		}); err != nil {
 			return err
 		}
@@ -1626,37 +1293,24 @@ func classifyStreamError(err error) (code, message string) {
 	return code, message
 }
 
-func (s *responsesInboundStream) buildFailedResponse(detail llm.ErrorDetail) *Response {
+func (s *responsesInboundStream) buildFailedResponse(code, message string) *Response {
 	response := &Response{
-		Object:             "response",
-		ID:                 s.responseID,
-		Model:              s.model,
-		CreatedAt:          s.createdAt,
-		Status:             lo.ToPtr("failed"),
-		Output:             []Item{},
-		PreviousResponseID: s.previousResponseID,
+		Object:    "response",
+		ID:        s.responseID,
+		Model:     s.model,
+		CreatedAt: s.createdAt,
+		Status:    lo.ToPtr("failed"),
+		Output:    []Item{},
 		Error: &Error{
-			Type:      detail.Type,
-			Code:      detail.Code,
-			Message:   detail.Message,
-			Param:     lo.EmptyableToPtr(detail.Param),
-			RequestID: detail.RequestID,
+			Type:    "server_error",
+			Code:    code,
+			Message: message,
 		},
-	}
-	if s.serviceTier != "" {
-		response.ServiceTier = lo.ToPtr(s.serviceTier)
 	}
 
 	if s.aggregator != nil {
 		aggregated := s.aggregator.buildResponse()
 		response.Output = aggregated.Output
-		response.Usage = aggregated.Usage
-		if response.ServiceTier == nil {
-			response.ServiceTier = aggregated.ServiceTier
-		}
-	}
-	if s.usage != nil {
-		response.Usage = ConvertLLMUsageToResponsesUsage(s.usage)
 	}
 
 	return response

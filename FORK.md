@@ -19,10 +19,11 @@
 
 - Fork 分支：`beta`
 - Upstream 默认分支：`unstable`
-- 本次 upstream merge 的 fork parent：`dd84a6786488e8687f8e213ac25e181417e06f13`
-- 本次 upstream merge 的 upstream parent，也是本文比较基线：`88cd5ff54fdf8e9a6c29f5212fca4ddb0057480d`
-- 本次 merge base：`c5795678840ee54ecdef8f03f9741650bd8ab302`
-- 审计范围：`git diff 88cd5ff54..HEAD`
+- 本次 upstream merge 的 fork parent：`05f88188ab3b026dd27339e17d426a89dc7bb9e5`
+- 本次 upstream merge 的 upstream parent，也是本文比较基线：`a115251a3a63e49e2bb3f30d14bcb2fd1b9df15b`
+- 本次 merge base：`8f5504661e0ab10e84956e34d2abceafe38e22dc`
+- 审计范围：`git diff a115251a3a63e49e2bb3f30d14bcb2fd1b9df15b..HEAD`
+- 当前合并 `upstream/unstable`（`a115251a3a63e49e2bb3f30d14bcb2fd1b9df15b`）：上游带入 API Key 用量查询、请求正文 Zstd 分块与备份恢复、严格 round-robin 游标、OAuth token provider 生命周期、Responses reasoning 乱序状态机、Ollama 工具结果名称回溯，以及前端存储策略和渠道表单更新。保留 fork 的渠道临时禁用、统一 Key 身份、请求 execution 备份、Responses 终态/工具/拒答兼容和 WebSocket 连接池归还不变量；手工 Responses 入站兼容调整与回归测试在合并后紧接的独立功能提交中维护。
 - 2026-12-01 合入 28 个上游提交：Responses WebSocket 迁移到 coder/websocket，并修复持续读取、大上传及 turn state；新增 OpenAI/百炼 Realtime 网关、Vertex 混合 API Key/服务账号、插件任务 GraphQL/导航角标/目录检查，收紧用户与角色权限；补全 Gemini 签名、Moonshot 采样、Ollama 参数与响应格式、Codex goal 输出及依赖升级。保留 fork 的会话/工具与原始终态、计费和失败证据、统一 Key 身份、插件授权、实时 Codex 目录及 fork 发布归属。新增 schema 重新生成；Vertex、插件任务统计、Realtime 上下文价格及候选配额的兼容修复紧接 merge 独立提交，不恢复每日 Docker 构建或 Codex 风格预设。
 - 2026-11-24 合入 5 个上游提交：插件定时任务、动态 SQL、托管表与页面访问、社区插件源码及发布分发、Claude Code OAuth 模型获取，以及 Ollama 的 seed/frequency_penalty/presence_penalty 参数。保留插件授权交集、Owner 管理边界、统一 Key 发现和禁用过滤、Codex 实时目录、部署前缀及 fork 发布归属；新增 schema 重新生成，不恢复每日 Docker 构建或 Codex 风格预设。模型同步和社区插件 workflow 的进一步兼容修复紧接 merge 独立提交，无整项 fork 能力等价吸收。
 - 2026-11-23 合入 19 个上游提交：模型批量导入及参考价格同步、保存默认汇率、渠道定时禁用/恢复、URL 前缀、插件网关中间件和独立注册表、动态 Codex 客户端版本、Guardian 父请求关联、透传推理强度映射、手工 GC 事务修复、Ollama 工具终态及依赖升级。保留 Key 身份与配额禁用所有权、候选去重/重试预算、档位和上下文价格、实时 Codex 目录及原始响应/费用语义。URL 前缀的 fork 登录/更新兼容修复在合并后独立提交；已删除的快照、风格预设和每日 Docker 构建不恢复。
