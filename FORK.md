@@ -218,6 +218,8 @@ git show --remerge-diff <merge-commit>
 
 ### U04 流式响应完整性和终态错误保真
 
+- 本次合并的手工兼容整合：以上游 `reasoningItemState` 乱序状态机为基础，恢复 fork 的 `previous_response_id`、`service_tier`、terminal metadata snapshot、拒答/Tool Search server content、typed upstream error 和精确 failed/incomplete/cancelled 终态；显式 item ID 的统一分块在输出边界按发布顺序收束，Responses wire 的无 ID done 事件仍按上游完成顺序透传。回归覆盖混合文本/拒答、Tool Search/compaction 边界、乱序 reasoning、无签名 reasoning、终态错误和 direct/aggregate 一致性。生命周期：`等待上游吸收`。代码与测试：`llm/transformer/openai/responses/inbound_stream.go`、`llm/transformer/openai/responses/inbound_stream_test.go`；当前变更定位：`git log -S'handleReasoningDelta' -- llm/transformer/openai/responses/inbound_stream.go`。
+
 - 2026-11-18 采用 `ce2ba49f` 的非流式异常终态优先级，替代同范围的 fork 分支：存在部分工具调用时仍报告 failed/incomplete/canceled，completed 或无终态时才允许 tool_calls。保留 fork 的 `ProviderTerminalOutcome`、原始错误、`ServiceTier` 和输出转换错误传播。回归：`TestOutboundTransformer_TransformResponse_AbnormalStatusWithToolCall` 与 `TestResponsesNonStreamTerminalRoundTrip`；这只吸收一个子语义，不替代本条其他不变量。
 - 2026-11-16 采用 `29f3f5f4` 的敏感内容终态处理：`sensitive` 规范化为 `content_filter`，不按空响应重试或换渠道，Anthropic 不生成没有 start 的 stop 块。保留 fork 对 `error`、`length`、`cancelled` 的非空终态语义；新 integration test 的 length 用例同样只调用一次并透出原 finish reason。回归：`llm/pipeline/empty_response_moderation_integration_test.go`、`empty_response_test.go`。
 - 2026-11-14 采用 `451c80ea` 的共享 WebSocket 错误解码器，同时保留顶层和嵌套 `request_id`，确保直接流及 HTTP/WS 适配错误仍携带原始诊断 ID。独立兼容回归及定位：`git log -S'TestResponsesErrorEventRequestIDForkCompatibility' -- llm/transformer/openai/responses/outbound_stream_fork_compat_test.go`。采用 `33f76e3c` 的未知 Anthropic finish reason 回退，但已确认的 error/cancelled 仍返回失败，不能变成成功 `end_turn`。

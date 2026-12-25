@@ -17,6 +17,103 @@ import (
 	"github.com/looplj/axonhub/llm/streams"
 )
 
+func TestResponsesStreamRoundTrip_UsesTerminalMetadataSnapshot(t *testing.T) {
+	outbound, err := NewOutboundTransformer("https://api.openai.com", "test-api-key")
+	require.NoError(t, err)
+	providerEvents := []*httpclient.StreamEvent{
+		{
+			Type: "response.created",
+			Data: []byte(`{"type":"response.created","response":{"id":"resp_early","object":"response","created_at":1700000000,"model":"gpt-5-early","previous_response_id":"resp_prev_early","service_tier":"default","status":"in_progress","output":[]}}`),
+		},
+		{
+			Type: "response.completed",
+			Data: []byte(`{"type":"response.completed","response":{"id":"resp_final","object":"response","created_at":1700000001,"model":"gpt-5-final","previous_response_id":"resp_prev_final","service_tier":"priority","status":"completed","output":[],"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}}`),
+		},
+	}
+
+	unified, err := outbound.TransformStream(t.Context(), nil, streams.SliceStream(providerEvents))
+	require.NoError(t, err)
+	inbound, err := NewInboundTransformer().TransformStream(t.Context(), unified)
+	require.NoError(t, err)
+
+	events, err := streams.All(inbound)
+	require.NoError(t, err)
+	require.NotEmpty(t, events)
+	var terminal StreamEvent
+	require.NoError(t, json.Unmarshal(events[len(events)-1].Data, &terminal))
+	require.Equal(t, StreamEventTypeResponseCompleted, terminal.Type)
+	require.NotNil(t, terminal.Response)
+	require.Equal(t, "resp_final", terminal.Response.ID)
+	require.Equal(t, "gpt-5-final", terminal.Response.Model)
+	require.Equal(t, int64(1700000001), terminal.Response.CreatedAt)
+	require.NotNil(t, terminal.Response.PreviousResponseID)
+	require.Equal(t, "resp_prev_final", *terminal.Response.PreviousResponseID)
+	require.NotNil(t, terminal.Response.ServiceTier)
+	require.Equal(t, "priority", *terminal.Response.ServiceTier)
+	require.NotNil(t, terminal.Response.Usage)
+	require.Equal(t, int64(5), terminal.Response.Usage.TotalTokens)
+}
+
+// Switching between text and refusal must keep each Responses content part independent.
+func TestInboundTransformer_TransformStream_PreservesMixedTextAndRefusalParts(t *testing.T) {
+	stream, err := NewInboundTransformer().TransformStream(t.Context(), streams.SliceStream([]*llm.Response{
+		{
+			ID: "resp_mixed_content", Model: "gpt-5", Created: 1700000000,
+			Choices: []llm.Choice{{Index: 0, Delta: &llm.Message{Role: "assistant"}}},
+		},
+		{
+			ID: "resp_mixed_content", Model: "gpt-5", Created: 1700000000,
+			Choices: []llm.Choice{{Index: 0, Delta: &llm.Message{Content: llm.MessageContent{Content: lo.ToPtr("A")}}}},
+		},
+		{
+			ID: "resp_mixed_content", Model: "gpt-5", Created: 1700000000,
+			Choices: []llm.Choice{{Index: 0, Delta: &llm.Message{Refusal: "R"}}},
+		},
+		{
+			ID: "resp_mixed_content", Model: "gpt-5", Created: 1700000000,
+			Choices: []llm.Choice{{Index: 0, Delta: &llm.Message{Content: llm.MessageContent{Content: lo.ToPtr("B")}}}},
+		},
+		{
+			ID: "resp_mixed_content", Model: "gpt-5", Created: 1700000000,
+			Choices: []llm.Choice{{Index: 0, Delta: &llm.Message{}, FinishReason: lo.ToPtr("stop")}},
+		},
+	}))
+	require.NoError(t, err)
+
+	events, err := streams.All(stream)
+	require.NoError(t, err)
+
+	var (
+		doneItem *Item
+		terminal *Response
+	)
+	for _, event := range events {
+		var parsed StreamEvent
+		require.NoError(t, json.Unmarshal(event.Data, &parsed))
+		if parsed.Type == StreamEventTypeOutputItemDone && parsed.Item != nil && parsed.Item.Type == "message" {
+			doneItem = parsed.Item
+		}
+		if parsed.Type == StreamEventTypeResponseCompleted {
+			terminal = parsed.Response
+		}
+	}
+
+	requireMixedParts := func(parts []Item) {
+		require.Len(t, parts, 3)
+		require.Equal(t, "output_text", parts[0].Type)
+		require.Equal(t, "A", lo.FromPtr(parts[0].Text))
+		require.Equal(t, "refusal", parts[1].Type)
+		require.Equal(t, "R", lo.FromPtr(parts[1].Refusal))
+		require.Equal(t, "output_text", parts[2].Type)
+		require.Equal(t, "B", lo.FromPtr(parts[2].Text))
+	}
+	require.NotNil(t, doneItem)
+	requireMixedParts(doneItem.Content.Items)
+	require.NotNil(t, terminal)
+	require.Len(t, terminal.Output, 1)
+	requireMixedParts(terminal.Output[0].Content.Items)
+}
+
 func TestClassifyStreamError_UpstreamEOF(t *testing.T) {
 	tests := []struct {
 		name string
@@ -302,7 +399,7 @@ func TestInboundTransformer_TransformStream_ReplacesItemScopedProvisionalSignatu
 	require.NotEqual(t, "gAAAA_PROVISIONAL_BLOBgAAAA_FINAL_BLOB", lo.FromPtr(doneItems[0].EncryptedContent))
 }
 
-func TestInboundTransformer_TransformStream_UsesItemMetadataForSummaryDeltas(t *testing.T) {
+func TestInboundTransformer_TransformStream_PreservesReasoningOrderWhenItemsCompleteInReverse(t *testing.T) {
 	trans := NewInboundTransformer()
 	stream, err := trans.TransformStream(t.Context(), streams.SliceStream([]*llm.Response{
 		{
@@ -322,16 +419,16 @@ func TestInboundTransformer_TransformStream_UsesItemMetadataForSummaryDeltas(t *
 		{
 			Object: "chat.completion.chunk",
 			TransformerMetadata: map[string]any{
-				responsesReasoningItemTransformerMetadataKey: map[string]any{"id": "rs_first", "done": true},
+				responsesReasoningItemTransformerMetadataKey: map[string]any{"id": "rs_second", "done": true},
 			},
-			Choices: []llm.Choice{{Delta: &llm.Message{ID: "rs_first", ReasoningSignature: lo.ToPtr("gAAAA_FIRST_BLOB")}}},
+			Choices: []llm.Choice{{Delta: &llm.Message{ID: "rs_second", ReasoningSignature: lo.ToPtr("gAAAA_SECOND_BLOB")}}},
 		},
 		{
 			Object: "chat.completion.chunk",
 			TransformerMetadata: map[string]any{
-				responsesReasoningItemTransformerMetadataKey: map[string]any{"id": "rs_second", "done": true},
+				responsesReasoningItemTransformerMetadataKey: map[string]any{"id": "rs_first", "done": true},
 			},
-			Choices: []llm.Choice{{Delta: &llm.Message{ID: "rs_second", ReasoningSignature: lo.ToPtr("gAAAA_SECOND_BLOB")}}},
+			Choices: []llm.Choice{{Delta: &llm.Message{ID: "rs_first", ReasoningSignature: lo.ToPtr("gAAAA_FIRST_BLOB")}}},
 		},
 		{Object: "chat.completion.chunk", Choices: []llm.Choice{{Delta: &llm.Message{}, FinishReason: lo.ToPtr("stop")}}},
 		{Object: "chat.completion.chunk", Usage: &llm.Usage{}},
@@ -354,6 +451,63 @@ func TestInboundTransformer_TransformStream_UsesItemMetadataForSummaryDeltas(t *
 	require.Equal(t, "rs_second", doneItems[1].ID)
 	require.Equal(t, "second", doneItems[1].Summary[0].Text)
 	require.Equal(t, "gAAAA_SECOND_BLOB", lo.FromPtr(doneItems[1].EncryptedContent))
+}
+
+func TestInboundTransformer_TransformStream_FlushesReasoningBeforeOutputBoundaries(t *testing.T) {
+	toolSearch, err := json.Marshal(Item{ID: "tsc_boundary", Type: "tool_search_call"})
+	require.NoError(t, err)
+
+	tests := []struct {
+		name     string
+		part     llm.MessageContentPart
+		wantType string
+	}{
+		{
+			name:     "server content",
+			part:     llm.MessageContentPart{Type: "tool_search_call", ServerBlock: toolSearch},
+			wantType: "tool_search_call",
+		},
+		{
+			name: "compaction",
+			part: llm.MessageContentPart{
+				Type:    "compaction_summary",
+				Compact: &llm.CompactContent{ID: "cmp_boundary", EncryptedContent: "encrypted-summary"},
+			},
+			wantType: "compaction_summary",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stream, err := NewInboundTransformer().TransformStream(t.Context(), streams.SliceStream([]*llm.Response{
+				{
+					Object: "chat.completion.chunk",
+					TransformerMetadata: map[string]any{
+						responsesReasoningItemTransformerMetadataKey: map[string]any{"id": "rs_boundary"},
+					},
+					Choices: []llm.Choice{{Delta: &llm.Message{ReasoningContent: lo.ToPtr("reasoning first")}}},
+				},
+				{
+					Object:  "chat.completion.chunk",
+					Choices: []llm.Choice{{Delta: &llm.Message{Content: llm.MessageContent{MultipleContent: []llm.MessageContentPart{tt.part}}}}},
+				},
+				{Object: "chat.completion.chunk", Choices: []llm.Choice{{Delta: &llm.Message{}, FinishReason: lo.ToPtr("stop")}}},
+				{Object: "chat.completion.chunk", Usage: &llm.Usage{}},
+			}))
+			require.NoError(t, err)
+
+			var completed StreamEvent
+			for stream.Next() {
+				require.NoError(t, json.Unmarshal(stream.Current().Data, &completed))
+			}
+			require.NoError(t, stream.Err())
+			require.Equal(t, StreamEventTypeResponseCompleted, completed.Type)
+			require.NotNil(t, completed.Response)
+			require.Len(t, completed.Response.Output, 2)
+			require.Equal(t, "reasoning", completed.Response.Output[0].Type)
+			require.Equal(t, tt.wantType, completed.Response.Output[1].Type)
+		})
+	}
 }
 
 func TestReasoningDeltasStreamBeforeInterleavedItemsFinish(t *testing.T) {
@@ -680,6 +834,133 @@ func TestUnfinishedWebSearchUsesTerminalStatus(t *testing.T) {
 	}
 }
 
+func TestInboundTransformer_StreamTransformation_PreservesToolSearchItems(t *testing.T) {
+	trans := NewInboundTransformer()
+
+	callItem := Item{
+		ID:        "tsc_123",
+		Type:      "tool_search_call",
+		CallID:    "call_abc123",
+		Execution: "client",
+		Status:    lo.ToPtr("completed"),
+		Arguments: `{"goal":"Find the shipping ETA tool for order_42."}`,
+	}
+	outputItem := Item{
+		ID:        "tso_123",
+		Type:      "tool_search_output",
+		CallID:    "call_abc123",
+		Execution: "client",
+		Status:    lo.ToPtr("completed"),
+		Tools: []Tool{
+			{
+				Type:        "function",
+				Name:        "get_shipping_eta",
+				Description: "Look up shipping ETA details for an order.",
+				Parameters: map[string]any{
+					"type": "object",
+				},
+			},
+		},
+	}
+
+	callRaw, err := json.Marshal(callItem)
+	require.NoError(t, err)
+
+	outputRaw, err := json.Marshal(outputItem)
+	require.NoError(t, err)
+
+	mockStream := streams.SliceStream([]*llm.Response{
+		{
+			ID:      "resp_tool_search",
+			Model:   "gpt-5.4",
+			Created: 1700000000,
+			Choices: []llm.Choice{
+				{
+					Index: 0,
+					Delta: &llm.Message{
+						Content: llm.MessageContent{
+							MultipleContent: []llm.MessageContentPart{
+								{
+									Type:        "tool_search_call",
+									ServerBlock: callRaw,
+								},
+								{
+									Type:        "tool_search_output",
+									ServerBlock: outputRaw,
+								},
+							},
+						},
+					},
+					FinishReason: lo.ToPtr("tool_calls"),
+				},
+			},
+			Usage: &llm.Usage{
+				PromptTokens:     1,
+				CompletionTokens: 1,
+				TotalTokens:      2,
+			},
+		},
+	})
+
+	transformedStream, err := trans.TransformStream(t.Context(), mockStream)
+	require.NoError(t, err)
+
+	var actualEvents []StreamEvent
+	for transformedStream.Next() {
+		event := transformedStream.Current()
+
+		var ev StreamEvent
+		err := json.Unmarshal(event.Data, &ev)
+		require.NoError(t, err)
+
+		actualEvents = append(actualEvents, ev)
+	}
+	require.NoError(t, transformedStream.Err())
+
+	var toolSearchEvents []StreamEvent
+	for _, ev := range actualEvents {
+		if ev.Type != StreamEventTypeOutputItemAdded && ev.Type != StreamEventTypeOutputItemDone {
+			continue
+		}
+		if ev.Item == nil {
+			continue
+		}
+		if ev.Item.Type == "tool_search_call" || ev.Item.Type == "tool_search_output" {
+			toolSearchEvents = append(toolSearchEvents, ev)
+		}
+	}
+
+	require.Len(t, toolSearchEvents, 4)
+	require.Equal(t, StreamEventTypeOutputItemAdded, toolSearchEvents[0].Type)
+	require.Equal(t, "tool_search_call", toolSearchEvents[0].Item.Type)
+	require.Equal(t, "in_progress", *toolSearchEvents[0].Item.Status)
+	require.Equal(t, StreamEventTypeOutputItemDone, toolSearchEvents[1].Type)
+	require.Equal(t, "tool_search_call", toolSearchEvents[1].Item.Type)
+	require.Equal(t, "completed", *toolSearchEvents[1].Item.Status)
+	require.JSONEq(t, callItem.Arguments, toolSearchEvents[1].Item.Arguments)
+
+	require.Equal(t, StreamEventTypeOutputItemAdded, toolSearchEvents[2].Type)
+	require.Equal(t, "tool_search_output", toolSearchEvents[2].Item.Type)
+	require.Equal(t, "in_progress", *toolSearchEvents[2].Item.Status)
+	require.Equal(t, StreamEventTypeOutputItemDone, toolSearchEvents[3].Type)
+	require.Equal(t, "tool_search_output", toolSearchEvents[3].Item.Type)
+	require.Equal(t, "completed", *toolSearchEvents[3].Item.Status)
+	require.Len(t, toolSearchEvents[3].Item.Tools, 1)
+	require.Equal(t, "get_shipping_eta", toolSearchEvents[3].Item.Tools[0].Name)
+
+	lastEvent := actualEvents[len(actualEvents)-1]
+	require.Equal(t, StreamEventTypeResponseCompleted, lastEvent.Type)
+	require.NotNil(t, lastEvent.Response)
+
+	var outputTypes []string
+	for _, item := range lastEvent.Response.Output {
+		if item.Type == "tool_search_call" || item.Type == "tool_search_output" {
+			outputTypes = append(outputTypes, item.Type)
+		}
+	}
+	require.Equal(t, []string{"tool_search_call", "tool_search_output"}, outputTypes)
+}
+
 func TestInboundTransformer_TransformStream_EmitsUpstreamErrorEvents(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -719,6 +1000,32 @@ func TestInboundTransformer_TransformStream_EmitsUpstreamErrorEvents(t *testing.
 				require.NotNil(t, failed.Response.Error)
 				require.Equal(t, "stream_error", failed.Response.Error.Code)
 				require.Equal(t, "upstream boom", failed.Response.Error.Message)
+			},
+		},
+		{
+			name: "preserves typed response errors",
+			source: streams.SliceStream([]*llm.Response{{
+				ID:      "resp_context_limit",
+				Model:   "gpt-test",
+				Created: 123,
+				Error: &llm.ResponseError{Detail: llm.ErrorDetail{
+					Type:    "invalid_request_error",
+					Code:    "context_length_exceeded",
+					Message: "Your input exceeds the context window of this model.",
+				}},
+			}}),
+			wantTypes: []StreamEventType{
+				StreamEventTypeResponseCreated,
+				StreamEventTypeResponseInProgress,
+				StreamEventTypeResponseFailed,
+			},
+			assert: func(t *testing.T, events []StreamEvent) {
+				failed := events[len(events)-1]
+				require.NotNil(t, failed.Response)
+				require.NotNil(t, failed.Response.Error)
+				require.Equal(t, "invalid_request_error", failed.Response.Error.Type)
+				require.Equal(t, "context_length_exceeded", failed.Response.Error.Code)
+				require.Equal(t, "Your input exceeds the context window of this model.", failed.Response.Error.Message)
 			},
 		},
 	}
@@ -838,8 +1145,6 @@ func (s *errorResponseStream) Close() error {
 	return nil
 }
 
-// Chat Completions finish_reason must be propagated onto the Responses
-// terminal event and status, including truncation and provider failure.
 // TestInboundTransformer_TransformStream_UsesUsageFromFinalUsageOnlyChunk reproduces the
 // ModelScope streaming shape on the Responses path: every chunk carries a zeroed usage
 // object, including the one carrying finish_reason, and only the trailing usage-only
@@ -1069,22 +1374,24 @@ func TestInboundTransformer_TransformStream_FinalizesOnZeroCompletionUsage(t *te
 	require.EqualValues(t, 0, terminal.Usage.OutputTokens)
 }
 
-func TestInboundTransformer_TransformStream_MapsFinishReasonToTerminalEvent(t *testing.T) {
+// Chat Completions finish_reason must be propagated onto the matching Responses
+// terminal event: truncation and failure must not be reported as successful.
+func TestInboundTransformer_TransformStream_MapsFinishReasonToCompletedStatus(t *testing.T) {
 	tests := []struct {
 		name               string
 		finishReason       string
+		expectedEventType  StreamEventType
 		expectedStatus     string
-		expectedType       StreamEventType
 		expectedIncomplete *ResponseIncompleteDetails
 	}{
-		{name: "length maps to incomplete", finishReason: "length", expectedStatus: "incomplete", expectedType: StreamEventTypeResponseIncomplete, expectedIncomplete: &ResponseIncompleteDetails{Reason: "max_output_tokens"}},
-		{name: "content_filter maps to incomplete", finishReason: "content_filter", expectedStatus: "incomplete", expectedType: StreamEventTypeResponseIncomplete, expectedIncomplete: &ResponseIncompleteDetails{Reason: "content_filter"}},
-		{name: "error maps to failed", finishReason: "error", expectedStatus: "failed", expectedType: StreamEventTypeResponseFailed},
-		{name: "cancelled maps to cancelled", finishReason: "cancelled", expectedStatus: "cancelled", expectedType: StreamEventTypeResponseCompleted},
-		{name: "canceled (US spelling) maps to cancelled", finishReason: "canceled", expectedStatus: "cancelled", expectedType: StreamEventTypeResponseCompleted},
-		{name: "unknown finish reason stays completed", finishReason: "bogus", expectedStatus: "completed", expectedType: StreamEventTypeResponseCompleted},
-		{name: "stop stays completed", finishReason: "stop", expectedStatus: "completed", expectedType: StreamEventTypeResponseCompleted},
-		{name: "tool_calls stays completed", finishReason: "tool_calls", expectedStatus: "completed", expectedType: StreamEventTypeResponseCompleted},
+		{name: "length maps to incomplete", finishReason: "length", expectedEventType: StreamEventTypeResponseIncomplete, expectedStatus: "incomplete", expectedIncomplete: &ResponseIncompleteDetails{Reason: "max_output_tokens"}},
+		{name: "content_filter maps to incomplete", finishReason: "content_filter", expectedEventType: StreamEventTypeResponseIncomplete, expectedStatus: "incomplete", expectedIncomplete: &ResponseIncompleteDetails{Reason: "content_filter"}},
+		{name: "error maps to failed", finishReason: "error", expectedEventType: StreamEventTypeResponseFailed, expectedStatus: "failed"},
+		{name: "cancelled maps to canceled", finishReason: "cancelled", expectedEventType: StreamEventTypeResponseCancelled, expectedStatus: "canceled"},
+		{name: "canceled stays canceled", finishReason: "canceled", expectedEventType: StreamEventTypeResponseCancelled, expectedStatus: "canceled"},
+		{name: "unknown finish reason stays completed", finishReason: "bogus", expectedEventType: StreamEventTypeResponseCompleted, expectedStatus: "completed"},
+		{name: "stop stays completed", finishReason: "stop", expectedEventType: StreamEventTypeResponseCompleted, expectedStatus: "completed"},
+		{name: "tool_calls stays completed", finishReason: "tool_calls", expectedEventType: StreamEventTypeResponseCompleted, expectedStatus: "completed"},
 	}
 
 	for _, tt := range tests {
@@ -1113,25 +1420,24 @@ func TestInboundTransformer_TransformStream_MapsFinishReasonToTerminalEvent(t *t
 			}))
 			require.NoError(t, err)
 
-			var terminal *StreamEvent
+			var terminal *Response
 			for stream.Next() {
 				var ev StreamEvent
 				require.NoError(t, json.Unmarshal(stream.Current().Data, &ev))
-				if ev.Response != nil {
-					terminal = &ev
+				if ev.Type == tt.expectedEventType && ev.Response != nil {
+					terminal = ev.Response
 				}
 			}
 			require.NoError(t, stream.Err())
 
 			require.NotNil(t, terminal)
-			require.Equal(t, tt.expectedType, terminal.Type)
-			require.NotNil(t, terminal.Response.Status)
-			require.Equal(t, tt.expectedStatus, *terminal.Response.Status)
+			require.NotNil(t, terminal.Status)
+			require.Equal(t, tt.expectedStatus, *terminal.Status)
 			if tt.expectedIncomplete != nil {
-				require.NotNil(t, terminal.Response.IncompleteDetails)
-				require.Equal(t, tt.expectedIncomplete.Reason, terminal.Response.IncompleteDetails.Reason)
+				require.NotNil(t, terminal.IncompleteDetails)
+				require.Equal(t, tt.expectedIncomplete.Reason, terminal.IncompleteDetails.Reason)
 			} else {
-				require.Nil(t, terminal.Response.IncompleteDetails)
+				require.Nil(t, terminal.IncompleteDetails)
 			}
 		})
 	}
@@ -1173,19 +1479,19 @@ func TestInboundTransformer_TransformStream_UsageBeforeFinishReasonKeepsMappedSt
 	}))
 	require.NoError(t, err)
 
-	var completed *Response
+	var terminal *Response
 	for stream.Next() {
 		var ev StreamEvent
 		require.NoError(t, json.Unmarshal(stream.Current().Data, &ev))
 		if ev.Type == StreamEventTypeResponseIncomplete && ev.Response != nil {
-			completed = ev.Response
+			terminal = ev.Response
 		}
 	}
 	require.NoError(t, stream.Err())
 
-	require.NotNil(t, completed)
-	require.NotNil(t, completed.Status)
-	require.Equal(t, "incomplete", *completed.Status)
-	require.NotNil(t, completed.IncompleteDetails)
-	require.Equal(t, "max_output_tokens", completed.IncompleteDetails.Reason)
+	require.NotNil(t, terminal)
+	require.NotNil(t, terminal.Status)
+	require.Equal(t, "incomplete", *terminal.Status)
+	require.NotNil(t, terminal.IncompleteDetails)
+	require.Equal(t, "max_output_tokens", terminal.IncompleteDetails.Reason)
 }
