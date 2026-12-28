@@ -21,8 +21,8 @@ on:
         description: Commit SHA or ref to build
         required: true
         type: string
-      tag:
-        description: 'Release tag (mode: release)'
+      channel:
+        description: 'Update channel for the validated fork tag (mode: release)'
         required: false
         type: string
     secrets:
@@ -62,40 +62,17 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Resolve tag & write VERSION
-        id: version
+      - name: Write release version
         if: inputs.mode == 'release'
         env:
-          RELEASE_TAG: ${{ inputs.tag }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
           set -euo pipefail
-
-          if [ -n "$RELEASE_TAG" ]; then
-            TAG="${RELEASE_TAG#refs/tags/}"
-          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
-          else
-            echo "A tag is required for Docker publishing." >&2
+          if [[ "$GITHUB_REF_TYPE" != tag || ! "$CHANNEL" =~ ^(stable|beta)$ ]]; then
+            echo "Docker publishing requires a release tag and channel." >&2
             exit 1
           fi
-
-          CHANNEL="stable"
-          if [[ "$TAG" == *beta* || "$TAG" == *rc* ]]; then
-            CHANNEL="beta"
-          fi
-          FLOATING_TAG="latest"
-          if [[ "$CHANNEL" == "beta" ]]; then
-            FLOATING_TAG="beta"
-          fi
-
-          echo "TAG=$TAG" >> "$GITHUB_ENV"
-          echo "CHANNEL=$CHANNEL" >> "$GITHUB_ENV"
-          echo "FLOATING_TAG=$FLOATING_TAG" >> "$GITHUB_ENV"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
-          echo "floating_tag=$FLOATING_TAG" >> "$GITHUB_OUTPUT"
-          echo "$TAG" > internal/build/VERSION
-          echo "Building tag: $TAG for ${{ matrix.arch }}"
+          printf '%s\n' "$GITHUB_REF_NAME" > internal/build/VERSION
 
       - name: Resolve Docker Hub image
         id: dockerhub
@@ -161,8 +138,8 @@ jobs:
         if: inputs.mode != 'test'
         env:
           MODE: ${{ inputs.mode }}
-          TAG: ${{ steps.version.outputs.tag }}
-          FLOATING_TAG: ${{ steps.version.outputs.floating_tag }}
+          TAG: ${{ github.ref_name }}
+          FLOATING_TAG: ${{ inputs.channel == 'stable' && 'latest' || 'beta' }}
           IMAGE: ${{ steps.dockerhub.outputs.image }}
           ARCH: ${{ matrix.arch }}
         run: |
@@ -193,7 +170,7 @@ jobs:
           # 保留 fork 更新来源，正式发布按标签区分渠道。
           build-args: |
             AXONHUB_UPDATE_REPOSITORY=${{ vars.UPDATE_REPOSITORY || github.repository }}
-            AXONHUB_UPDATE_CHANNEL=${{ steps.version.outputs.channel || 'beta' }}
+            AXONHUB_UPDATE_CHANNEL=${{ inputs.channel || 'beta' }}
             VITE_GITHUB_REPOSITORY=${{ github.repository }}
           tags: ${{ steps.tags.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

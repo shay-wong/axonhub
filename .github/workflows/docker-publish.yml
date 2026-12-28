@@ -1,42 +1,12 @@
-# Publish Docker image
-# Copy from new-api 
-# https://github.com/QuantumNous/new-api/blob/main/.github/workflows/docker-image-arm64.yml
-# The native-architecture build matrix is delegated to the shared reusable
-# workflow docker-build.yml (mode: release).
-
 name: Publish Docker image
 
 on:
-  push:
-    tags:
-      - 'v*'
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: Release tag to publish, for example v1.0.0-rc.3
-        required: true
-        type: string
-      branch:
-        description: Branch or commit to build
-        required: true
-        type: string
-        default: beta
-      manifest_only:
-        description: 'Only create multi-arch manifests from existing arch tags'
-        required: false
-        type: boolean
-        default: false
   workflow_call:
     inputs:
-      tag:
-        description: 'Tag to publish (e.g. v1.0.0)'
+      channel:
+        description: 'Update channel for the validated fork tag (stable or beta)'
         required: true
         type: string
-      manifest_only:
-        description: 'Only create multi-arch manifests from existing arch tags'
-        required: false
-        type: boolean
-        default: false
     outputs:
       image:
         description: 'Published Docker Hub repository path'
@@ -45,64 +15,26 @@ on:
 jobs:
   build_single_arch:
     name: Build & push (release)
-    if: ${{ inputs.manifest_only != true }}
     uses: ./.github/workflows/docker-build.yml
     with:
       mode: release
-      ref: ${{ github.event_name == 'workflow_dispatch' && inputs.branch || inputs.tag || github.ref }}
-      tag: ${{ inputs.tag || github.ref_name }}
+      ref: ${{ github.sha }}
+      channel: ${{ inputs.channel }}
     permissions:
       contents: read
     secrets: inherit
 
+  # Retry this job on the original tag run to repair manifests without rebuilding.
   create_manifests:
     name: Create multi-arch manifests (Docker Hub)
-    needs: [build_single_arch]
+    needs: build_single_arch
     runs-on: ubuntu-latest
-    if: ${{ always() && (inputs.tag != '' || startsWith(github.ref, 'refs/tags/')) && (inputs.manifest_only == true || needs.build_single_arch.result == 'success') }}
     outputs:
       image: ${{ steps.dockerhub.outputs.image }}
+    env:
+      TAG: ${{ github.ref_name }}
+      FLOATING_TAG: ${{ inputs.channel == 'stable' && 'latest' || 'beta' }}
     steps:
-      - name: Extract tag
-        id: version
-        env:
-          RELEASE_TAG: ${{ inputs.tag || '' }}
-        run: |
-          set -euo pipefail
-
-          if [ -n "$RELEASE_TAG" ]; then
-            TAG="${RELEASE_TAG#refs/tags/}"
-          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
-          else
-            echo "A tag is required for Docker manifest publishing." >&2
-            exit 1
-          fi
-
-          case "$TAG" in
-            v[0-9]*.[0-9]*.[0-9]*) ;;
-            *)
-              echo "Release tag must look like v1.2.3, got: $TAG" >&2
-              exit 1
-              ;;
-          esac
-
-          CHANNEL="stable"
-          if [[ "$TAG" == *beta* || "$TAG" == *rc* ]]; then
-            CHANNEL="beta"
-          fi
-          FLOATING_TAG="latest"
-          if [[ "$CHANNEL" == "beta" ]]; then
-            FLOATING_TAG="beta"
-          fi
-
-          echo "TAG=$TAG" >> "$GITHUB_ENV"
-          echo "CHANNEL=$CHANNEL" >> "$GITHUB_ENV"
-          echo "FLOATING_TAG=$FLOATING_TAG" >> "$GITHUB_ENV"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
-          echo "floating_tag=$FLOATING_TAG" >> "$GITHUB_OUTPUT"
-
       - name: Resolve Docker Hub image
         id: dockerhub
         env:
@@ -153,8 +85,6 @@ jobs:
         id: manifest
         env:
           IMAGE: ${{ steps.dockerhub.outputs.image }}
-          TAG: ${{ steps.version.outputs.tag }}
-          FLOATING_TAG: ${{ steps.version.outputs.floating_tag }}
         run: |
           set -euo pipefail
 
@@ -226,14 +156,14 @@ jobs:
         if: ${{ steps.manifest.outputs.version_exists != 'true' }}
         run: |
           docker buildx imagetools create \
-            -t ${{ steps.dockerhub.outputs.image }}:${{ steps.version.outputs.tag }} \
-            ${{ steps.dockerhub.outputs.image }}:${{ steps.version.outputs.tag }}-amd64 \
-            ${{ steps.dockerhub.outputs.image }}:${{ steps.version.outputs.tag }}-arm64
+            -t ${{ steps.dockerhub.outputs.image }}:${TAG} \
+            ${{ steps.dockerhub.outputs.image }}:${TAG}-amd64 \
+            ${{ steps.dockerhub.outputs.image }}:${TAG}-arm64
 
       - name: Create & push manifest (Docker Hub - floating)
         if: ${{ steps.manifest.outputs.floating_current != 'true' }}
         run: |
           docker buildx imagetools create \
-            -t ${{ steps.dockerhub.outputs.image }}:${{ steps.version.outputs.floating_tag }} \
-            ${{ steps.dockerhub.outputs.image }}:${{ steps.version.outputs.floating_tag }}-amd64 \
-            ${{ steps.dockerhub.outputs.image }}:${{ steps.version.outputs.floating_tag }}-arm64
+            -t ${{ steps.dockerhub.outputs.image }}:${FLOATING_TAG} \
+            ${{ steps.dockerhub.outputs.image }}:${FLOATING_TAG}-amd64 \
+            ${{ steps.dockerhub.outputs.image }}:${FLOATING_TAG}-arm64

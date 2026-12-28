@@ -63,6 +63,7 @@
 
 ### Changed
 
+- Fork releases now require a new Git tag matching `<upstream-version>-fork.<N>`. Pushing commits to `beta` or `stable` no longer creates a tag or publishes a release.
 - Fork desktop publishing requires its own signing credentials and uses the fork update repository. Without a configured public key, local builds have no update feed and automatic desktop publishing is skipped, preserving server and Docker releases.
 - Default model lists now follow upstream, removing fork-only quick-add aliases without changing models saved in existing channels.
 - Ultrafast requests for models without a verified built-in rate require an explicit tier price. Without one, token usage is recorded with no cost estimate or cost-quota consumption; configured zero prices and historical costs are preserved.

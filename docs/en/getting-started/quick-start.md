@@ -16,7 +16,9 @@ When AxonHub runs behind a reverse proxy, configure `server.trusted_proxies` wit
 
 ## Fork Docker releases
 
-Docker images are published with fork releases using the full version tag and the corresponding `beta` or `latest` tag. Daily `unstable` image publishing has been removed; existing `unstable` and dated unstable tags stop receiving updates. Use a version tag or the appropriate release channel for continued updates.
+Release builds start only when you push a new Git tag matching `<upstream-version>-fork.<N>`. Pushing commits to `beta` or `stable` no longer creates tags or publishes releases.
+
+Each Docker image keeps the full version tag. Stable releases such as `v1.2.3-fork.1` also update `latest`. Beta and RC releases such as `v1.2.3-rc.1-fork.1` also update `beta`. Daily `unstable` builds have ended. If your deployment uses `unstable` or a dated unstable tag, switch to a full version tag or the appropriate release channel.
 
 ## Fork desktop releases
 

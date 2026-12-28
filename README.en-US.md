@@ -310,7 +310,7 @@ Fork release builds can install updates or roll back to a recent compatible rele
 Desktop source is included. Fork desktop publishing requires separate signing credentials; server releases continue without them. See [desktop release setup](docs/en/getting-started/quick-start.md#fork-desktop-releases).
 Release download tables also remain available without desktop signing and link to the configured Docker Hub repository.
 
-Docker images update with releases; daily `unstable` builds have been removed. See [Docker release channels](docs/en/getting-started/quick-start.md#fork-docker-releases).
+Release builds start only when you push a new fork version tag. Daily `unstable` builds have been removed. See [Docker release channels](docs/en/getting-started/quick-start.md#fork-docker-releases).
 
 Fork safeguards also cover [permission-aware login destinations, URL prefixes, and legacy settings links](docs/en/getting-started/quick-start.md), [unified key strategies and optional per-key retries](docs/en/guides/channel-management.md#key-selection-strategies), and [fixed-key diagnostic isolation and retry counting](docs/en/guides/load-balance.md).
 

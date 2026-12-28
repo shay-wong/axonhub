@@ -1,19 +1,15 @@
 name: Release
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_call:
     inputs:
-      tag:
-        description: 'Tag to release'
+      channel:
+        description: 'Update channel for the validated fork tag (stable or beta)'
         required: true
         type: string
 
 permissions:
   contents: write
-  packages: write
   actions: read
 
 jobs:
@@ -21,7 +17,6 @@ jobs:
   # Uploading the artifact is the only step that needs actions: write.
   frontend:
     name: Frontend
-    if: ${{ inputs.tag != '' || !contains(github.ref_name, '-fork.') }}
     permissions:
       contents: read
       actions: write
@@ -30,7 +25,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ github.sha }}
 
       - name: Install pnpm
         uses: pnpm/action-setup@v6
@@ -66,7 +61,6 @@ jobs:
           retention-days: 1
 
   goreleaser:
-    if: ${{ inputs.tag != '' || !contains(github.ref_name, '-fork.') }}
     needs: frontend
     runs-on: ubuntu-latest
     steps:
@@ -74,7 +68,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ github.sha }}
 
       - name: Set up Go
         uses: actions/setup-go@v7.1.0
@@ -86,31 +80,6 @@ jobs:
         run: |
           ./scripts/verify-go-sse-dependency-test.sh
           ./scripts/verify-go-sse-dependency.sh
-
-      - name: Update VERSION file
-        if: ${{ !contains(inputs.tag || github.ref_name, 'beta') && !contains(inputs.tag || github.ref_name, 'rc') && !contains(inputs.tag || github.ref_name, '-fork.') }}
-        run: |
-          VERSION="${{ inputs.tag || github.ref_name }}"
-          echo "Updating VERSION file to: $VERSION"
-          echo "$VERSION" > internal/build/VERSION
-          git add internal/build/VERSION
-
-      - name: Commit VERSION file
-        if: ${{ !contains(inputs.tag || github.ref_name, 'beta') && !contains(inputs.tag || github.ref_name, 'rc') && !contains(inputs.tag || github.ref_name, '-fork.') }}
-        continue-on-error: true
-        run: |
-          # Configure git
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          
-          # Check if VERSION files have changes
-          if git diff --cached --quiet VERSION internal/build/VERSION; then
-            echo "No changes to VERSION files"
-          else
-            # Commit VERSION files with [skip ci] to avoid triggering other workflows
-            git commit -m "chore: update VERSION to ${{ inputs.tag || github.ref_name }} [skip ci]"
-            git push origin HEAD:${{ github.event.repository.default_branch }}
-          fi
 
       - name: Download the frontend build
         uses: actions/download-artifact@v8
@@ -126,17 +95,17 @@ jobs:
         with:
           distribution: goreleaser
           version: '~> v2'
-          args: release --clean --skip=${{ inputs.tag != '' && 'validate,homebrew' || 'validate' }}
+          args: release --clean --skip=validate,homebrew
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           AXONHUB_RELEASE_REPOSITORY: ${{ github.repository }}
           AXONHUB_UPDATE_REPOSITORY: ${{ vars.UPDATE_REPOSITORY || github.repository }}
-          AXONHUB_UPDATE_CHANNEL: ${{ (contains(inputs.tag || github.ref_name, 'beta') || contains(inputs.tag || github.ref_name, 'rc')) && 'beta' || 'stable' }}
+          AXONHUB_UPDATE_CHANNEL: ${{ inputs.channel }}
           SKIP_FRONTEND_BUILD: "1"
 
   # Same tag as the server release above. Desktop waits so its installers
-  # upload onto the draft GoReleaser opened, at internal/build/VERSION.
+  # upload onto the draft GoReleaser opened for the same tag.
   # It reuses the frontend artifact instead of building it again.
   desktop:
     if: ${{ vars.MYGO_UPDATER_PUBLIC_KEY != '' }}
@@ -144,9 +113,7 @@ jobs:
     uses: ./.github/workflows/desktop-release.yml
     secrets: inherit
     with:
-      tag: ${{ inputs.tag || github.ref_name }}
       frontend-artifact: frontend-dist
-      write-download-notes: false
 
   notes:
     name: Download table
@@ -154,7 +121,7 @@ jobs:
     if: ${{ always() && needs.goreleaser.result == 'success' && (needs.desktop.result == 'success' || needs.desktop.result == 'skipped') }}
     runs-on: ubuntu-latest
     concurrency:
-      group: release-download-notes-${{ github.repository }}-${{ inputs.tag || github.ref_name }}
+      group: release-download-notes-${{ github.repository }}-${{ github.ref_name }}
       cancel-in-progress: false
     permissions:
       contents: write
@@ -162,13 +129,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Write the download table
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          RELEASE_TAG: ${{ github.ref_name }}
           RELEASE_REPOSITORY: ${{ github.repository }}
           DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE || vars.DOCKERHUB_NAME || vars.DOCKERHUB_NAMESPACE || secrets.DOCKERHUB_IMAGE || secrets.DOCKERHUB_NAME || secrets.DOCKERHUB_NAMESPACE }}
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || secrets.DOCKERHUB_USERNAME }}

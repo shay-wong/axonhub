@@ -1,9 +1,7 @@
 name: Publish Helm chart
 
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_call:
 
 permissions:
   contents: read
@@ -24,6 +22,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Set up Helm
@@ -31,7 +30,7 @@ jobs:
 
       - name: Sync chart metadata with release tag
         run: |
-          tag_name="${GITHUB_REF#refs/tags/}"
+          tag_name="$GITHUB_REF_NAME"
           chart_version="${tag_name#v}"
 
           sed -i -E "s/^version:.*/version: ${chart_version}/" "$CHART_DIR/Chart.yaml"

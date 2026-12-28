@@ -16,7 +16,9 @@ AxonHub 部署在反向代理后时，必须先将代理 IP 或 CIDR 配置到 `
 
 ## Fork Docker 发布
 
-Docker 镜像随 fork 版本发布，提供完整版本标签及对应的 `beta` 或 `latest` 标签。已移除每日 `unstable` 镜像发布，现有 `unstable` 及其日期标签不再更新；需要持续更新时，请改用版本标签或对应的发布通道。
+只有推送新的 `<上游版本>-fork.<N>` 格式的 Git 标签才会触发打包发布。向 `beta` 或 `stable` 分支推送提交不再自动创建标签或发布版本。
+
+Docker 镜像保留完整版本标签。正式版（如 `v1.2.3-fork.1`）同时更新 `latest`，Beta 和 RC 版（如 `v1.2.3-rc.1-fork.1`）同时更新 `beta`。每日 `unstable` 构建已取消，仍在使用 `unstable` 或日期标签的部署请改用完整版本标签或对应的发布通道。
 
 ## Fork 桌面端发布
 
