@@ -19,11 +19,12 @@
 
 - Fork 分支：`beta`
 - Upstream 默认分支：`unstable`
-- 本次 upstream merge 的 fork parent：`a92efb809f00c3d63edbc9dedf6e49340c1f3542`
-- 本次 upstream merge 的 upstream parent，也是本文比较基线：`a3a36e4ee159982825b48f9763606d074d624614`
-- 本次 merge base：`19146b488d5bc4a442a20e36437450c1a511bd99`
-- 审计范围：`git diff a3a36e4ee159982825b48f9763606d074d624614..HEAD`
-- 本次合入 3 个上游提交。`f4448261e` 增加默认关闭的首个 token 前 SSE 心跳。`b18843ca0` 保留 Responses 消息顺序、阶段和工具调用标识，并收紧 Codex WebSocket 增量回放条件。`a3a36e4ee`（PR #3342）与 fork `05f88188a` 的连接池归还修复和竞态测试等价，移除对应的 U23 条目。保留 fork 的 Persistent、Lite、Tool Search、拒答内容、工具结果 namespace 和会话头兼容。
+- 本次 upstream merge 的 fork parent：`b2cc1baa657442451e376f3ccec3118feae416f2`
+- 本次 upstream merge 的 upstream parent，也是本文比较基线：`877525024e510bb521ba8d3cfbbb38560ecaa28e`
+- 本次 merge base：`a3a36e4ee159982825b48f9763606d074d624614`
+- 审计范围：`git diff 877525024e510bb521ba8d3cfbbb38560ecaa28e..HEAD`
+- 本次合入 3 个上游提交。`db38b3dae` 保留以文本块列表传给 Gemini 的工具结果。`6c4b8dde4` 允许渠道统计在同一周期内失败后重试，保留 U14 的测试流量隔离回归。`877525024` 同步前后端内置模型数据，保留 U19 的目录兼容处理和 U22 的同 ID 模型卡片补档规则。
+- 2026-12-30 前一次合入的 `f4448261e` 增加默认关闭的首个 token 前 SSE 心跳。`b18843ca0` 保留 Responses 消息顺序、阶段和工具调用标识，并收紧 Codex WebSocket 增量回放条件。`a3a36e4ee`（PR #3342）与 fork `05f88188a` 的连接池归还修复和竞态测试等价，移除对应的 U23 条目。保留 fork 的 Persistent、Lite、Tool Search、拒答内容、工具结果 namespace 和会话头兼容。
 - 2026-12-25 合入的 14 个上游提交覆盖 Amazon Ergo 模型、请求正文大小列、配额恢复后的渠道状态、模型抓取代理、结构化 Responses 流错误、分块事务生命周期、TypeFs 原子写入、模型价格 provider 匹配、Retry-After 溢出、仅终态 web_search_call、OpenCode Console、OpenAI 视频内容下载、unstable 版本/Responses 同族匹配和 HTTP/2 ping 健康检查。保留 fork 的渠道临时禁用、统一 Key 身份、请求 execution 备份、Responses 终态/工具/拒答兼容和 WebSocket 连接池归还不变量；手工 Responses 入站兼容调整与回归测试由 `5dd99a855814c853c14192d0060cd39f09a485a2` 的独立功能提交维护。
 - 2026-12-01 合入 28 个上游提交：Responses WebSocket 迁移到 coder/websocket，并修复持续读取、大上传及 turn state；新增 OpenAI/百炼 Realtime 网关、Vertex 混合 API Key/服务账号、插件任务 GraphQL/导航角标/目录检查，收紧用户与角色权限；补全 Gemini 签名、Moonshot 采样、Ollama 参数与响应格式、Codex goal 输出及依赖升级。保留 fork 的会话/工具与原始终态、计费和失败证据、统一 Key 身份、插件授权、实时 Codex 目录及 fork 发布归属。新增 schema 重新生成；Vertex、插件任务统计、Realtime 上下文价格及候选配额的兼容修复紧接 merge 独立提交，不恢复每日 Docker 构建或 Codex 风格预设。
 - 2026-11-24 合入 5 个上游提交：插件定时任务、动态 SQL、托管表与页面访问、社区插件源码及发布分发、Claude Code OAuth 模型获取，以及 Ollama 的 seed/frequency_penalty/presence_penalty 参数。保留插件授权交集、Owner 管理边界、统一 Key 发现和禁用过滤、Codex 实时目录、部署前缀及 fork 发布归属；新增 schema 重新生成，不恢复每日 Docker 构建或 Codex 风格预设。模型同步和社区插件 workflow 的进一步兼容修复紧接 merge 独立提交，无整项 fork 能力等价吸收。
