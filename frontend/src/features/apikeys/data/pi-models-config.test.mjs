@@ -89,7 +89,7 @@ test('levels the model form fills from the catalog export as pi thinking levels'
   ];
 
   for (const { modelID, expected } of cases) {
-    const efforts = deriveReasoningEfforts(catalogOptions(modelID));
+    const efforts = deriveReasoningEfforts(catalogOptions(modelID), modelID);
     assert.deepEqual(buildPiThinkingLevelMap(true, efforts), expected, `thinking level map mismatch for ${modelID}`);
   }
 });
@@ -98,6 +98,18 @@ test('unknown levels keep no map, so pi falls back to its own defaults', () => {
   assert.equal(buildPiThinkingLevelMap(false, ['low']), undefined);
   assert.equal(buildPiThinkingLevelMap(true, undefined), undefined);
   assert.equal(buildPiThinkingLevelMap(true, []), undefined);
+});
+
+test('Pi exports only its own levels even when the model card includes Codex modes', () => {
+  const card = { reasoning: { supported: true, default: true } };
+  const config = buildConfig([
+    buildModel({ modelID: 'gpt-6.3-astra', card, reasoningEfforts: ['ultra', 'persistent'] }),
+    buildModel({ modelID: 'gpt-6.2-astra', card, reasoningEfforts: ['low', 'max', 'ultra'] }),
+  ]);
+  const codexOnly = config.providers.axonhub.models.find((model) => model.id === 'gpt-6.3-astra');
+  const mixed = config.providers.axonhub.models.find((model) => model.id === 'gpt-6.2-astra');
+  assert.equal(Object.hasOwn(codexOnly, 'thinkingLevelMap'), false);
+  assert.deepEqual(mixed.thinkingLevelMap, buildPiThinkingLevelMap(true, ['low', 'max']));
 });
 
 test('export reads the stored model card and never the catalog', () => {

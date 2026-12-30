@@ -229,6 +229,7 @@
   "models.modelCard.reasoningSupported": "Supported",
   "models.modelCard.reasoningDefault": "Default",
   "models.modelCard.reasoningEfforts": "Thinking Levels",
+  "models.modelCard.reasoningEffortsHint": "Selected levels fill gaps in the Codex catalog for the same model ID. Existing levels and account permissions stay unchanged.",
   "models.modelCard.toolCall": "Tool Call",
   "models.modelCard.vision": "Vision",
   "models.modelCard.temperature": "Temperature",

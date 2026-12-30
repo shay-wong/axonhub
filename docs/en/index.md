@@ -16,7 +16,7 @@ Welcome to the AxonHub documentation center! This index will help you quickly fi
 | Document | Description |
 |----------|-------------|
 | [Channel Management](guides/channel-management.md) | Unified key management, key strategies, unsaved edit protection, log aliases, 429 key rotation, retry budgets, quota fallback deduplication, Vertex key identity, auto-disable, and Codex preset removal |
-| [Model Management](guides/model-management.md) | Model mapping, associations, and priority configuration |
+| [Model Management](guides/model-management.md) | Model card thinking levels, model mapping, associations, and priority configuration |
 | [API Key Profiles](guides/api-key-profiles.md) | Create and manage API key profiles |
 | [Permissions](guides/permissions.md) | Enterprise RBAC access control configuration |
 | [Load Balancing](guides/load-balance.md) | Smart routing, failover, key retry budgets, and fixed-key diagnostic isolation |
@@ -32,7 +32,7 @@ Welcome to the AxonHub documentation center! This index will help you quickly fi
 | Document | Description |
 |----------|-------------|
 | [Claude Code Integration](guides/claude-code-integration.md) | Configure Claude Code to use AxonHub |
-| [Codex Integration](guides/codex-integration.md) | Configure Codex, request headers, page-context namespaces, live model catalogs, reasoning levels, the Persistent picker and request settings, and native Images compatibility |
+| [Codex Integration](guides/codex-integration.md) | Configure Codex, request headers, page-context namespaces, live model catalogs, missing reasoning levels from model cards, Persistent requests, and native Images compatibility |
 | [OpenCode Integration](guides/opencode-integration.md) | Configure OpenCode to use AxonHub |
 
 ### 🔌 API Reference

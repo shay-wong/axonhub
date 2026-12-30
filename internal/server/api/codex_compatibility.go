@@ -95,7 +95,7 @@ func (h *CodexCompatibilityHandlers) AccountsCheck(c *gin.Context) {
 func (h *CodexCompatibilityHandlers) ListModels(c *gin.Context) {
 	ctx := c.Request.Context()
 	c.Header("Cache-Control", "no-store")
-	models, err := h.Models.ListEnabledModels(ctx)
+	visible, err := h.Models.ListVisibleModelEfforts(ctx)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, privacy.Deny) {
@@ -126,11 +126,7 @@ func (h *CodexCompatibilityHandlers) ListModels(c *gin.Context) {
 		}
 		return
 	}
-	ids := make([]string, len(models))
-	for i, model := range models {
-		ids[i] = model.ID
-	}
-	body, err := catalog.Intersect(ids)
+	body, err := catalog.Intersect(visible)
 	if err != nil {
 		middleware.AbortWithError(c, 500, errors.New("failed to encode Codex catalog"))
 		return

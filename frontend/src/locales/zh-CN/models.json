@@ -229,6 +229,7 @@
   "models.modelCard.reasoningSupported": "支持",
   "models.modelCard.reasoningDefault": "默认",
   "models.modelCard.reasoningEfforts": "思考等级",
+  "models.modelCard.reasoningEffortsHint": "勾选后，AxonHub 会为 Codex 目录中 ID 相同的模型补齐缺少的等级。上游已有等级和账号权限不变。",
   "models.modelCard.toolCall": "工具调用",
   "models.modelCard.vision": "视觉",
   "models.modelCard.temperature": "温度",

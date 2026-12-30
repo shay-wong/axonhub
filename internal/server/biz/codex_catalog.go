@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
 	"github.com/looplj/axonhub/internal/authz"
@@ -62,15 +63,13 @@ func ParseCodexCatalog(body []byte) (*CodexCatalog, error) {
 
 func (c *CodexCatalog) Count() int { return len(c.models) }
 
-func (c *CodexCatalog) Intersect(ids []string) ([]byte, error) {
-	visible := make(map[string]struct{}, len(ids))
-	for _, id := range ids {
-		visible[id] = struct{}{}
-	}
+// Intersect keeps the upstream model order. Only IDs visible to this caller
+// can contribute card metadata, including when callers share an upstream fetch.
+func (c *CodexCatalog) Intersect(visible map[string][]string) ([]byte, error) {
 	models := make([]json.RawMessage, 0, len(c.models))
 	for i, slug := range c.slugs {
-		if _, ok := visible[slug]; ok {
-			model, err := codexPickerModel(slug, c.models[i])
+		if efforts, ok := visible[slug]; ok {
+			model, err := codexPickerModel(slug, c.models[i], efforts)
 			if err != nil {
 				return nil, fmt.Errorf("prepare Codex picker model: %w", err)
 			}
@@ -87,45 +86,36 @@ func (c *CodexCatalog) Intersect(ids []string) ([]byte, error) {
 	return json.Marshal(fields)
 }
 
-// Some Astra catalogs include the 24-hour Persistent configuration but omit
-// the picker entry. Leave other budgets and fixed reasoning efforts untouched.
-func codexPickerModel(slug string, raw json.RawMessage) (json.RawMessage, error) {
-	if slug != "gpt-6.3-astra" {
+func codexPickerModel(slug string, raw json.RawMessage, efforts []string) (json.RawMessage, error) {
+	if len(efforts) == 0 {
 		return raw, nil
 	}
-	var model struct {
-		Messages struct {
-			Instructions string `json:"persistent_instructions"`
-			Budget       struct {
-				Seconds int64 `json:"budget_seconds"`
-			} `json:"persistent_turn_budget"`
-		} `json:"model_messages"`
-		Levels []struct {
-			Effort string `json:"effort"`
-		} `json:"supported_reasoning_levels"`
-	}
-	if err := json.Unmarshal(raw, &model); err != nil ||
-		strings.TrimSpace(model.Messages.Instructions) == "" || model.Messages.Budget.Seconds != 24*60*60 {
+	const field = "supported_reasoning_levels"
+	levels := gjson.GetBytes(raw, field)
+	if levels.Type != gjson.Null && !levels.IsArray() {
 		return raw, nil
 	}
-	hasMax := false
-	for _, level := range model.Levels {
-		switch level.Effort {
-		case "", "persistent":
+	current := levels.Array()
+	seen := make(map[string]bool, len(current))
+	merged := make([]any, 0, len(current)+len(modelCardLevels))
+	for _, entry := range current {
+		effort := entry.Get("effort").Str
+		if strings.TrimSpace(effort) == "" {
+			// An unrecognized upstream format must survive unchanged.
 			return raw, nil
-		case "max":
-			hasMax = true
+		}
+		seen[effort] = true
+		merged = append(merged, json.RawMessage(entry.Raw))
+	}
+	for _, level := range modelCardReasoningLevels(slug, efforts) {
+		if !seen[level.Effort] {
+			merged = append(merged, level)
 		}
 	}
-	if !hasMax {
+	if len(current) == len(merged) {
 		return raw, nil
 	}
-
-	// Patch only the visible response. The raw catalog may be shared by callers.
-	return sjson.SetBytes(raw, fmt.Sprintf("supported_reasoning_levels.%d", len(model.Levels)), map[string]string{
-		"effort":      "persistent",
-		"description": "Work toward a goal across multiple attempts until the deadline",
-	})
+	return sjson.SetBytes(raw, field, merged)
 }
 
 // CodexCatalogClient contains only the caller signals used for catalog negotiation.

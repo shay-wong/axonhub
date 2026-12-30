@@ -117,7 +117,9 @@ Codex 使用 `GET /v1/models?client_version=0.169.1` 发现模型。AxonHub 将�
 
 两个入口都保留来源的默认推理强度、已有档位及其顺序、提示词、上下文限制、服务档位、显示状态和扩展字段。
 
-Codex 通过 `supported_reasoning_levels` 显示推理选项。对于 `gpt-6.3-astra`，若已有 `max`、`model_messages.persistent_instructions` 非空且 `model_messages.persistent_turn_budget.budget_seconds` 为 `86400`（24 小时），AxonHub 会在列表末尾补上缺少的 `persistent` 选项。已有的 `persistent` 条目保持原样。此兼容处理不会添加 `ultra` 或改变默认选项。
+Codex 通过 `supported_reasoning_levels` 显示推理选项。需要补充档位时，在 **模型管理 → 编辑模型 → 模型卡片 → 思考等级** 中勾选并保存，确认该模型已启用。两个入口都会在下次查询时按模型 ID 精确匹配，只在列表末尾追加上游缺少的勾选项。上游未提供这个字段、返回 `null` 或空数组时，列表使用卡片中勾选的等级。没有匹配的已启用卡片或未勾选任何等级时，沿用上游结果。取消勾选不会隐藏上游已有选项。
+
+例如，`gpt-6.3-astra` 的上游列表只到 `max`，在卡片中只额外勾选 `ultra`，目录就只追加 `ultra`。只有这个精确 ID 的卡片可以勾选并补齐 `persistent`。升级后，原有卡片保持已保存的选择。以前依赖 24 小时预算自动补出 `persistent` 的用户，需要手动勾选并保存该项。勾选只影响目录展示，实际可用性仍取决于推理渠道和账号权限。
 
 响应只包含与当前 API Key 可见模型 ID 精确匹配的条目，匹配区分大小写，沿用普通列表的项目、配置文件权限和模型列表设置。来源目录中没有的模型或别名会被省略，不再为未知模型、日期后缀或 provider 前缀名称合成描述。请让暴露的模型 ID 与来源目录一致。来源可用但没有交集时返回 `models: []`。
 

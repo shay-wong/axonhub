@@ -25,7 +25,7 @@ import { useCreateModel, useUpdateModel } from '../data/models';
 import { useDevelopersData } from '../data/providers';
 import { isSuggestedModel, withMiniMaxFlash } from '../data/model-suggestions';
 import { type Provider, type ProviderModel, resolveVision } from '../data/providers.schema';
-import { REASONING_EFFORTS, deriveReasoningEfforts } from '../data/reasoning-efforts';
+import { deriveReasoningEfforts, reasoningEffortsForModel, reasoningEffortsForSave } from '../data/reasoning-efforts';
 import {
   CreateModelInput,
   createModelInputSchema,
@@ -232,7 +232,7 @@ export function ModelsActionDialog() {
             supported: selectedModel.reasoning?.supported || false,
             default: selectedModel.reasoning?.default || false,
           },
-          reasoningEfforts: deriveReasoningEfforts(selectedModel.reasoning_options),
+          reasoningEfforts: deriveReasoningEfforts(selectedModel.reasoning_options, selectedModel.id),
           toolCall: selectedModel.tool_call,
           temperature: selectedModel.temperature,
           modalities: {
@@ -262,6 +262,10 @@ export function ModelsActionDialog() {
 
   const onSubmit = async (data: CreateModelInput) => {
     try {
+      const modelCard = {
+        ...data.modelCard,
+        reasoningEfforts: reasoningEffortsForSave(data.modelID, data.modelCard.reasoningEfforts),
+      };
       if (isEdit && currentRow) {
         const updateData: UpdateModelInput = {
           developer: data.developer,
@@ -270,7 +274,7 @@ export function ModelsActionDialog() {
           name: data.name,
           icon: data.icon,
           group: data.group,
-          modelCard: data.modelCard,
+          modelCard,
           settings: data.settings,
           remark: data.remark,
         };
@@ -280,7 +284,7 @@ export function ModelsActionDialog() {
         }).map((field) => ({ field, missing: data.modelCard.cost?.[field] == null }));
         await updateModel.mutateAsync({ id: currentRow.id, input: updateData, editedPrices, expectedVersion: currentRow.editVersion });
       } else {
-        await createModel.mutateAsync(data);
+        await createModel.mutateAsync({ ...data, modelCard });
       }
       handleClose();
     } catch (_error) {
@@ -537,15 +541,18 @@ export function ModelsActionDialog() {
                     </div>
                   </div>
 
-                  <div className='space-y-2'>
-                    <FormLabel>{t('models.modelCard.reasoningEfforts')}</FormLabel>
+                  <fieldset className='space-y-2' aria-describedby='model-reasoning-efforts-hint'>
+                    <legend className='text-sm leading-none font-medium'>{t('models.modelCard.reasoningEfforts')}</legend>
+                    <p id='model-reasoning-efforts-hint' className='text-muted-foreground text-xs'>
+                      {t('models.modelCard.reasoningEffortsHint')}
+                    </p>
                     <FormField
                       control={form.control}
                       name='modelCard.reasoningEfforts'
                       render={({ field }) => (
                         <FormItem>
                           <div className='grid grid-cols-2 gap-2'>
-                            {REASONING_EFFORTS.map((effort) => (
+                            {reasoningEffortsForModel(modelIdSearchValue).map((effort) => (
                               <FormItem key={effort} className='flex items-center space-y-0 space-x-2'>
                                 <FormControl>
                                   <Checkbox
@@ -567,7 +574,7 @@ export function ModelsActionDialog() {
                         </FormItem>
                       )}
                     />
-                  </div>
+                  </fieldset>
 
                   <div className='space-y-2'>
                     <FormLabel>{t('models.modelCard.modalities')}</FormLabel>

@@ -326,7 +326,7 @@ Switching to model alias settings confirms before discarding unsaved key aliases
 
 [Responses stream errors](docs/en/api-reference/openai-api.md#error-handling) indicate when AxonHub truncates an upstream error body, even after a heartbeat before the first token.
 
-Both Codex discovery endpoints share a live catalog and restore the missing GPT-6.3 Astra Persistent option when the source provides the corresponding metadata. See the [Codex integration guide](docs/en/guides/codex-integration.md#model-catalog-refresh) for catalog headers and persistent reasoning.
+Both Codex discovery endpoints share a live catalog and fill missing levels from the matching [model card](docs/en/guides/model-management.md#model-card-thinking-levels). See the [Codex integration guide](docs/en/guides/codex-integration.md#model-catalog-refresh) for details.
 
 Responses forwarding preserves tool-result namespaces in Codex page context so upstream compatibility handlers can recognize them. See [page context](docs/en/guides/codex-integration.md#page-context-and-tool-result-namespaces).
 

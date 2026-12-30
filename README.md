@@ -333,7 +333,7 @@ Fork 还保留[按权限选择登录落点、URL 前缀与旧设置链接兼容]
 
 [Responses 流式错误](docs/zh/api-reference/openai-api.md#错误处理)会标记上游错误正文是否被截断，包括首个 token 前已发送心跳的情况。
 
-Codex 的两个模型发现入口共用实时目录，在来源提供相应推理元数据时补齐 GPT-6.3 Astra 的 Persistent 选项。详情见 [Codex 集成指南](docs/zh/guides/codex-integration.md#模型目录刷新)。
+Codex 的两个模型发现入口共用实时目录，按[模型卡片的思考等级](docs/zh/guides/model-management.md#模型卡片的思考等级)补齐同 ID 模型缺少的选项。详情见 [Codex 集成指南](docs/zh/guides/codex-integration.md#模型目录刷新)。
 
 Codex 页面上下文中的工具结果命名空间会在 Responses 转发时保留，供上游兼容处理识别，详见[页面上下文](docs/zh/guides/codex-integration.md#页面上下文与工具结果命名空间)。
 

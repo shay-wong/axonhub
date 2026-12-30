@@ -3,6 +3,7 @@
 //
 //	internal/server/biz/model_catalog_preview.go
 //	internal/server/biz/model.go
+//	internal/server/biz/model_reasoning.go
 //	internal/objects/model.go
 //
 // 注意事项:
@@ -38,7 +39,6 @@ import (
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/pkg/xerrors"
-	"github.com/looplj/axonhub/llm"
 )
 
 var (
@@ -184,7 +184,7 @@ func (svc *ModelService) applyCatalogRow(ctx context.Context, source string, row
 	if sel.Provider != "" && (primary == nil || primary.Identity != sel.Identity) {
 		return errCatalogQuoteChanged
 	}
-	card, err := newImportCard(primary)
+	card, err := newImportCard(sel.ModelID, primary)
 	if err != nil {
 		return err
 	}
@@ -390,7 +390,7 @@ func applyCatalogPrices(card *objects.ModelCard, offers map[catalogOfferKey]*Cat
 	return nil
 }
 
-func newImportCard(o *CatalogImportOffer) (*objects.ModelCard, error) {
+func newImportCard(modelID string, o *CatalogImportOffer) (*objects.ModelCard, error) {
 	card := &objects.ModelCard{CatalogPrices: map[string]objects.CatalogPrice{}}
 	for _, field := range catalogPriceFields {
 		card.CatalogPrices[field] = objects.CatalogPrice{Missing: true}
@@ -430,10 +430,8 @@ func newImportCard(o *CatalogImportOffer) (*objects.ModelCard, error) {
 	card.ReleaseDate, card.LastUpdated = metadata.ReleaseDate, metadata.LastUpdated
 	for _, option := range metadata.ReasoningOptions {
 		if option.Type == "effort" {
-			for _, effort := range []string{llm.ReasoningEffortNone, llm.ReasoningEffortMinimal, llm.ReasoningEffortLow, llm.ReasoningEffortMedium, llm.ReasoningEffortHigh, llm.ReasoningEffortXHigh, llm.ReasoningEffortMax} {
-				if slices.Contains(option.Values, effort) {
-					card.ReasoningEfforts = append(card.ReasoningEfforts, effort)
-				}
+			for _, level := range modelCardReasoningLevels(modelID, option.Values) {
+				card.ReasoningEfforts = append(card.ReasoningEfforts, level.Effort)
 			}
 			break
 		}

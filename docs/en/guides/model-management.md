@@ -30,6 +30,12 @@ Association Resolution: Priority 0 → OpenAI channel's gpt-4-turbo
 Load Balancing: Select best channel to execute request
 ```
 
+## Model card thinking levels
+
+Select the supported levels on the model card. Clear all selections to leave them unspecified. Single creation, batch creation, and catalog imports use only levels explicitly listed by the source. You can select `ultra` manually. The `persistent` checkbox appears only for `gpt-6.3-astra`. Changing that ID and saving removes `persistent` from the card.
+
+Enabled cards can [fill missing levels in the Codex catalog for the same model ID](codex-integration.md#model-catalog-refresh). Pi exports include only levels Pi recognizes. Selecting only `ultra` or `persistent` leaves Pi's defaults in place.
+
 ## Where Model Association Fits in the Request Flow
 
 Model Association is the **middle** step in a three-layer pipeline. For the full picture, see [Request Processing Guide](../getting-started/request-processing.md#core-concept-three-layers-of-model-settings).

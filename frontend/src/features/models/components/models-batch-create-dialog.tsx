@@ -154,7 +154,7 @@ export function ModelsBatchCreateDialog() {
                 supported: selectedModel.reasoning?.supported || false,
                 default: selectedModel.reasoning?.default || false,
               },
-              reasoningEfforts: deriveReasoningEfforts(selectedModel.reasoning_options),
+              reasoningEfforts: deriveReasoningEfforts(selectedModel.reasoning_options, selectedModel.id),
               toolCall: selectedModel.tool_call || false,
               temperature: selectedModel.temperature || false,
               modalities: {

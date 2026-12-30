@@ -737,6 +737,25 @@ func (svc *ModelService) ListModels(ctx context.Context, statusIn []model.Status
 // When HideUnroutableModelsInList is true, configured models with no capable
 // endpoint on the key-scoped channels are omitted from this public list.
 func (svc *ModelService) ListEnabledModels(ctx context.Context) ([]ModelFacade, error) {
+	return svc.listEnabledModels(ctx, nil)
+}
+
+// ListVisibleModelEfforts uses the same visibility checks as ListEnabledModels.
+// A nil value means the ID is visible but has no configured thinking levels.
+func (svc *ModelService) ListVisibleModelEfforts(ctx context.Context) (map[string][]string, error) {
+	configured := make(map[string][]string)
+	models, err := svc.listEnabledModels(ctx, configured)
+	if err != nil {
+		return nil, err
+	}
+	visible := make(map[string][]string, len(models))
+	for _, m := range models {
+		visible[m.ID] = configured[m.ID]
+	}
+	return visible, nil
+}
+
+func (svc *ModelService) listEnabledModels(ctx context.Context, configuredEfforts map[string][]string) ([]ModelFacade, error) {
 	var (
 		channels = svc.channelService.GetEnabledChannels()
 		profile  *objects.APIKeyProfile
@@ -782,7 +801,7 @@ func (svc *ModelService) ListEnabledModels(ctx context.Context) ([]ModelFacade, 
 	}
 
 	// Query configured Model entities (used in both modes)
-	configuredModels, suppressedIDs, err := svc.queryConfiguredModelFacades(ctx, allowedModelIDs, channels)
+	configuredModels, suppressedIDs, err := svc.queryConfiguredModelFacades(ctx, allowedModelIDs, channels, configuredEfforts)
 	if err != nil {
 		return nil, err
 	}
@@ -851,7 +870,7 @@ func (svc *ModelService) ListEnabledModels(ctx context.Context) ([]ModelFacade, 
 // filtered by allowed model IDs and channel associations.
 // suppressedIDs are configured model IDs omitted as structurally unroutable; callers that
 // merge channel-derived models must treat them as already seen so they are not resurrected.
-func (svc *ModelService) queryConfiguredModelFacades(ctx context.Context, allowedModelIDs []string, channels []*Channel) ([]ModelFacade, map[string]struct{}, error) {
+func (svc *ModelService) queryConfiguredModelFacades(ctx context.Context, allowedModelIDs []string, channels []*Channel, configuredEfforts map[string][]string) ([]ModelFacade, map[string]struct{}, error) {
 	query := svc.entFromContext(ctx).
 		Model.
 		Query().
@@ -870,6 +889,10 @@ func (svc *ModelService) queryConfiguredModelFacades(ctx context.Context, allowe
 	systemSettings := svc.modelSettingsOrDefault(ctx)
 
 	for _, m := range enabledModels {
+		// Query-all can also expose this exact ID through a channel without an association.
+		if configuredEfforts != nil && m.ModelCard != nil && len(m.ModelCard.ReasoningEfforts) > 0 {
+			configuredEfforts[m.ModelID] = m.ModelCard.ReasoningEfforts
+		}
 		effectiveAssociations := EffectiveModelAssociations(systemSettings, m)
 		connections := MatchConnections(effectiveAssociations, channels)
 		if len(connections) == 0 {

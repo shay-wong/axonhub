@@ -472,13 +472,14 @@ git show --remerge-diff <merge-commit>
 - 原始意图：Codex 目录刷新不能因普通 OpenAI `data/id` 格式而解析失败，也不能因不完整元数据覆盖而丢失模型指令、上下文和工具能力。
 - 必须保持：`/v1/models` 的非空 `client_version` 参数选择 `models/slug` 格式；普通请求及单独 `include=all` 保持原格式。Codex 请求直接复用上游 `CodexCompatibilityHandlers.ListModels`，通过选定的 Codex 渠道实时获取目录，按调用者可见 ID 精确取交集；来源可用时空交集返回 `models: []`，响应不得泄露其他 Key/项目的模型。完整保留来源的推理默认值和档位、instructions、工具、上下文、扩展字段、顺序及 visibility。不再维护内置快照或合成未知/前缀别名的描述。来源凭据不来自调用者；未配置来源返回 503，上游不可用或目录非法返回 502。`/v1` 发现需要配置目录来源，但不要求开启 `/codex` 兼容开关。
 - 两个入口向来源传递显式 `Originator` 和 `X-Codex-Beta-Features`，按渠道、版本和这两个值隔离并发查询。允许来源渠道覆盖或删除协商头。先应用渠道 UA 覆盖（包括 copy/rename），再用查询版本生成缺省 UA。禁止复制调用方的账号、凭据、原始 UA 或会话头。不得根据 Persistent 指令和预算推断固定推理档位。
-- 目录显示兼容仅作用于调用者可见的 `gpt-6.3-astra`。当来源已有 `max` 且 `model_messages.persistent_instructions` 非空、`model_messages.persistent_turn_budget.budget_seconds` 为 `86400` 时，在 `supported_reasoning_levels` 末尾补缺失的 `persistent`。保留既有条目及描述、默认值、未知字段和原始共享数据。不添加 `ultra`，不修改普通 OpenAI 列表或推理参数。来源已稳定提供该项时可移除此兼容逻辑。定位用 `git log -S'codexPickerModel' -- internal/server/biz/codex_catalog.go`。
+- 仅为调用者可见、上游已列出且 ID 精确匹配的模型追加已启用卡片勾选的缺失档位。保留上游已有档位及描述、默认值、顺序和未知字段。空列表、缺失字段和 `null` 可以补齐，无法识别的格式保持原样。不得按预算或型号自动添加档位，不得修改共享目录、普通 OpenAI 列表或推理参数。卡片支持 `ultra`，仅 `gpt-6.3-astra` 可选和补齐 `persistent`。Pi 仅导出自身支持的等级。
+- 卡片同步与导入见 `frontend/src/features/models/data/reasoning-efforts.ts`、`internal/server/biz/model_catalog_apply.go` 和 `internal/server/biz/model_reasoning.go`。沿用 `internal/server/biz/model.go` 的可见性查询，不能单独按卡片放宽权限。当前变更定位用 `git log -S'ListVisibleModelEfforts' -- internal/server/biz/model.go`。前端验证用 `cd frontend && node --test src/features/models/data/reasoning-efforts.test.mjs src/features/apikeys/data/pi-models-config.test.mjs`。
 - 代码锚点：`internal/server/api/openai.go`、`internal/server/api/codex_compatibility.go`、`internal/server/biz/codex_catalog.go`、`llm/transformer/openai/codex/constants.go`、`internal/server/codex_models_routes_test.go`、`internal/server/biz/codex_catalog_test.go`。
-- 用户文档：`docs/en/guides/codex-integration.md`、`docs/zh/guides/codex-integration.md`，各语言索引及 README；用户影响记录在 `CHANGELOG.md` 的 `Unreleased`。
+- 用户文档见 `docs/en/guides/codex-integration.md`、`docs/zh/guides/codex-integration.md`、`docs/en/guides/model-management.md`、`docs/zh/guides/model-management.md`，各语言索引及 README。用户影响记录在 `CHANGELOG.md` 的 `Unreleased`。
 - 提交锚点：格式分流见 `git log -S'listCodexModels' -- internal/server/api/openai.go`，本次协商修复用 `git log -S'FetchCodexCatalogForClient' -- internal/server/biz/codex_catalog.go` 定位。
 - 合并审核：2026-11-19 按维护者要求采用 `ca3059fe` 的实时目录方案，删除旧静态描述及其前缀/回退行为，仅保留 `/v1` 的格式协商入口。2026-11-23 采用 `daa5d9710` 的 npm 最新稳定客户端版本查询，保留显式 client_version、渠道 Version/UA 覆盖优先级及联网失败回退；这只是查询版本回退，不是旧完整模型快照。两条目录路径必须共享处理逻辑，不能重新引入会过期的模型快照或另一套元数据合成。升级需要选择目录来源，并使用来源中存在的精确模型 ID；服务端不会强制客户端刷新或覆盖本地 `model_catalog_json`。
-- 上游吸收条件：上游具备等价的目录格式与请求头协商、并发隔离、权限过滤、完整模型元数据及回归覆盖。
-- 验证：`go test ./internal/server ./internal/server/api ./internal/server/biz -run 'TestCodexRoutes_(CallerIntersection|CatalogErrors|InvalidSource|SettingReadFailure|LiveReasoningMetadata|LegacyCatalogRequiresSource|CatalogNegotiation)|TestCodexCatalog_(ClientVersionPrecedence|ConcurrentNegotiation|PersistentPicker)|TestOpenAIHandlers_(ListModels|RetrieveModel)' -count=1`。
+- 上游具备等价的目录格式与请求头协商、并发隔离、权限过滤、按卡片补齐档位、完整模型元数据及回归覆盖后，可移除此项。
+- 验证用 `go test ./internal/server ./internal/server/api ./internal/server/biz -run 'TestCodexRoutes_(CallerIntersection|CatalogErrors|InvalidSource|SettingReadFailure|LiveReasoningMetadata|LegacyCatalogRequiresSource|CatalogNegotiation|ModelCardLevels)|TestCodexCatalog_(ClientVersionPrecedence|ConcurrentNegotiation|ModelCardLevel)|TestCatalogImportModelCardLevels|TestOpenAIHandlers_(ListModels|RetrieveModel)' -count=1`。
 
 ## Upstream Merge 审核清单
 

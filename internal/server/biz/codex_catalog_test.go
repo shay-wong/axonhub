@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -22,7 +23,7 @@ import (
 func TestCodexCatalog_RawMetadata(t *testing.T) {
 	catalog, err := ParseCodexCatalog([]byte(`{"extension":{"v":2},"models":[{"slug":"A","visibility":"hide","nested":{"x":1}},{"slug":"a"},{"slug":"B"}]}`))
 	require.NoError(t, err)
-	raw, err := catalog.Intersect([]string{"A", "B", "local-only"})
+	raw, err := catalog.Intersect(map[string][]string{"A": nil, "B": nil, "local-only": {"high"}})
 	require.NoError(t, err)
 	require.JSONEq(t, `{"extension":{"v":2},"models":[{"slug":"A","visibility":"hide","nested":{"x":1}},{"slug":"B"}]}`, string(raw))
 }
@@ -35,46 +36,89 @@ func TestCodexCatalog_EmptyArray(t *testing.T) {
 	require.JSONEq(t, `{"models":[]}`, string(raw))
 }
 
-func TestCodexCatalog_PersistentPicker(t *testing.T) {
+func TestCodexCatalog_ModelCardLevels(t *testing.T) {
+	const id = "gpt-6.3-astra"
 	const source = `{"models":[{"slug":"gpt-6.3-astra","visibility":"list","future":9007199254740993,
 		"model_messages":{"persistent_instructions":"continue","persistent_turn_budget":{"budget_seconds":86400}},
-		"supported_reasoning_levels":[{"effort":"max","description":"Keep this","future":true}]}]}`
-	for _, tc := range []struct{ name, from, to string }{
-		{"different model", "gpt-6.3-astra", "gpt-6.2-astra"},
-		{"alias", "gpt-6.3-astra", "provider/gpt-6.3-astra"},
-		{"no instructions", `"continue"`, `"  "`},
-		{"no budget", `{"budget_seconds":86400}`, "null"},
-		{"zero budget", "86400", "0"},
-		{"different turn budget", "86400", "3600"},
-		{"invalid budget", "86400", `"24h"`},
-		{"restricted levels", `"max"`, `"low"`},
-		{"unknown level format", `"effort"`, `"type"`},
-		{"already listed", `"effort":"max"`, `"effort":"persistent"},{"effort":"max"`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			body := strings.Replace(source, tc.from, tc.to, 1)
-			catalog, err := ParseCodexCatalog([]byte(body))
-			require.NoError(t, err)
-			got, err := catalog.Intersect(catalog.slugs)
-			require.NoError(t, err)
-			require.JSONEq(t, body, string(got))
-		})
-	}
-
+		"default_reasoning_level":"low",
+		"supported_reasoning_levels":[{"effort":"max","description":"Keep this","future":9007199254740993},{"effort":"low"},{"effort":"custom"}]}]}`
 	catalog, err := ParseCodexCatalog([]byte(source))
 	require.NoError(t, err)
 	original := string(catalog.models[0])
-	for range 2 {
-		got, err := catalog.Intersect([]string{"gpt-6.3-astra"})
+	// A budget alone cannot authorize an addition, even when a similar ID has a card.
+	for _, selected := range [][]string{nil, {}, {"low", "max"}, {"bogus", "", "ULTRA"}} {
+		got, err := catalog.Intersect(map[string][]string{id: selected, "provider/" + id: {"ultra", "persistent"}})
 		require.NoError(t, err)
-		require.Contains(t, string(got), `"future":9007199254740993`)
-		require.Contains(t, string(got), `"description":"Keep this","future":true`)
-		require.Equal(t, 1, strings.Count(string(got), `"effort":"persistent"`))
+		require.JSONEq(t, source, string(got))
+	}
+
+	want := strings.Replace(source, `{"effort":"custom"}`, `{"effort":"custom"},
+		{"effort":"medium","description":"Balances speed and reasoning depth for everyday tasks"},
+		{"effort":"ultra","description":"Maximum reasoning with automatic task delegation"},
+		{"effort":"persistent","description":"Keep working on long-running tasks"}`, 1)
+	for range 2 {
+		got, err := catalog.Intersect(map[string][]string{id: {"persistent", "low", "ultra", "ultra", "medium", "max", "bogus"}})
+		require.NoError(t, err)
+		require.JSONEq(t, want, string(got))
+		require.Equal(t, 2, strings.Count(string(got), "9007199254740993"))
 		require.Equal(t, original, string(catalog.models[0]))
 	}
-	hidden, err := catalog.Intersect([]string{"gpt-6.2-astra"})
+	// Another caller sharing the parsed source gets only their own additions.
+	got, err := catalog.Intersect(map[string][]string{id: {"ultra"}})
+	require.NoError(t, err)
+	require.Contains(t, string(got), `"effort":"ultra"`)
+	require.NotContains(t, string(got), `"effort":"persistent"`)
+	hidden, err := catalog.Intersect(map[string][]string{"GPT-6.3-ASTRA": {"ultra"}})
 	require.NoError(t, err)
 	require.JSONEq(t, `{"models":[]}`, string(hidden))
+}
+
+func TestCodexCatalog_ModelCardLevelBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name, slug, levels string
+		selected, want     []string
+	}{
+		{"absent", "other", "", []string{"max", "low", "none", "xhigh", "minimal", "high"}, []string{"none", "minimal", "low", "high", "xhigh", "max"}},
+		{"empty", "gpt-6.3-astra", "[]", []string{"persistent"}, []string{"persistent"}},
+		{"null", "gpt-6.2-astra", "null", []string{"persistent", "ultra"}, []string{"ultra"}},
+		{"variant", "gpt-6.3-astra-healthcare", "[]", []string{"persistent"}, []string{}},
+		{"alias", "openai/gpt-6.3-astra", "[]", []string{"persistent"}, []string{}},
+		{"upstream persistent", "other", `[{"effort":"persistent","description":"From source"}]`, []string{"ultra"}, []string{"persistent", "ultra"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			field := ""
+			if tc.levels != "" {
+				field = `,"supported_reasoning_levels":` + tc.levels
+			}
+			source := fmt.Sprintf(`{"models":[{"slug":%q%s}]}`, tc.slug, field)
+			catalog, err := ParseCodexCatalog([]byte(source))
+			require.NoError(t, err)
+			got, err := catalog.Intersect(map[string][]string{tc.slug: tc.selected})
+			require.NoError(t, err)
+			require.NotContains(t, string(got), "default_reasoning_level")
+			var result struct {
+				Models []struct {
+					Levels []modelCardReasoningLevel `json:"supported_reasoning_levels"`
+				} `json:"models"`
+			}
+			require.NoError(t, json.Unmarshal(got, &result))
+			require.Len(t, result.Models, 1)
+			gotEfforts := make([]string, 0)
+			for _, level := range result.Models[0].Levels {
+				require.NotEmpty(t, level.Description)
+				gotEfforts = append(gotEfforts, level.Effort)
+			}
+			require.Equal(t, tc.want, gotEfforts)
+		})
+	}
+	for _, levels := range []string{`{"max":true}`, `"unknown"`, `[{"type":"max"}]`, `[{"effort":42}]`, `[null]`} {
+		source := `{"models":[{"slug":"gpt-6.3-astra","supported_reasoning_levels":` + levels + `}]}`
+		catalog, err := ParseCodexCatalog([]byte(source))
+		require.NoError(t, err)
+		got, err := catalog.Intersect(map[string][]string{"gpt-6.3-astra": {"ultra", "persistent"}})
+		require.NoError(t, err)
+		require.JSONEq(t, source, string(got))
+	}
 }
 
 func TestCodexCatalog_ErrorMapping(t *testing.T) {

@@ -35,8 +35,8 @@ type ModelCardLimit struct {
 
 type ModelCard struct {
 	Reasoning ModelCardReasoning `json:"reasoning"`
-	// ReasoningEfforts lists the reasoning effort levels the model accepts, using the
-	// unified values from llm/reasoning.go. Nil means the levels are unknown.
+	// ReasoningEfforts lists declared thinking levels, including Codex picker modes.
+	// Nil means unknown. A picker mode need not be a valid wire-level reasoning effort.
 	ReasoningEfforts []string                `json:"reasoningEfforts"`
 	ToolCall         bool                    `json:"toolCall"`
 	Temperature      bool                    `json:"temperature"`

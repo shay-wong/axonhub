@@ -12,6 +12,7 @@ import (
 
 	"github.com/looplj/axonhub/internal/ent/apikey"
 	"github.com/looplj/axonhub/internal/ent/channel"
+	"github.com/looplj/axonhub/internal/ent/model"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/server/biz"
 )
@@ -148,7 +149,6 @@ func TestCodexRoutes_CatalogNegotiation(t *testing.T) {
 		"model_messages":{"persistent_instructions":"test","persistent_turn_budget":{"budget_seconds":86400,"instructions":"test","deadline_template":"test"}},
 		"supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"},{"effort":"max"}`
 	const limited = model + `]}]}`
-	const completed = model + `,{"effort":"persistent","description":"Work toward a goal across multiple attempts until the deadline"}]}]}`
 	const extended = model + `,{"effort":"ultra"},{"effort":"persistent","description":"Source description"}]}]}`
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "0.180.0", r.URL.Query().Get("client_version"))
@@ -178,7 +178,7 @@ func TestCodexRoutes_CatalogNegotiation(t *testing.T) {
 	for _, path := range []string{"/codex/models?client_version=0.180.0", "/v1/models?client_version=0.180.0"} {
 		result := h.request(http.MethodGet, path, h.key.Key)
 		require.Equal(t, http.StatusOK, result.Code, result.Body.String())
-		require.JSONEq(t, completed, result.Body.String(), path)
+		require.JSONEq(t, limited, result.Body.String(), path)
 
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("Authorization", "Bearer "+h.key.Key)
@@ -193,6 +193,64 @@ func TestCodexRoutes_CatalogNegotiation(t *testing.T) {
 		require.Equal(t, http.StatusOK, result.Code, result.Body.String())
 		require.JSONEq(t, extended, result.Body.String(), path)
 	}
+}
+
+func TestCodexRoutes_ModelCardLevels(t *testing.T) {
+	h := newCodexRouteHarness(t)
+	const id = "gpt-6.3-astra"
+	const original = `{"slug":"gpt-6.3-astra","default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"medium","description":"From source"},{"effort":"max"}`
+	const source = `{"models":[` + original + `]}]}`
+	const completed = `{"models":[` + original + `,{"effort":"ultra","description":"Maximum reasoning with automatic task delegation"},{"effort":"persistent","description":"Keep working on long-running tasks"}]}]}`
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(source))
+	}))
+	defer upstream.Close()
+	h.db.Channel.UpdateOneID(h.source.ID).SetBaseURL(upstream.URL).SaveX(h.ctx)
+	inference := h.db.Channel.Create().SetName("inference").SetType(channel.TypeOpenai).SetStatus(channel.StatusEnabled).
+		SetBaseURL("https://example.invalid").SetDefaultTestModel(id).SetSupportedModels([]string{id, "other"}).
+		SetCredentials(objects.ChannelCredentials{APIKey: "infer-key"}).SaveX(h.ctx)
+	built, err := h.channels.GetChannel(h.ctx, inference.ID)
+	require.NoError(t, err)
+	h.channels.SetEnabledChannelsForTest([]*biz.Channel{built})
+	require.NoError(t, h.system.SetCodexCompatibilitySettings(h.ctx, biz.CodexCompatibilitySettings{Enabled: true, ChannelID: &h.source.ID}))
+	require.NoError(t, h.system.SetModelSettings(h.ctx, biz.SystemModelSettings{QueryAllChannelModels: true}))
+	const legacy = "/v1/models?client_version=0.180.0"
+	const native = "/codex/models?client_version=0.180.0"
+	check := func(key, want string, paths ...string) {
+		t.Helper()
+		for _, path := range paths {
+			result := h.request(http.MethodGet, path, key)
+			require.Equal(t, http.StatusOK, result.Code, result.Body.String())
+			require.JSONEq(t, want, result.Body.String(), path)
+		}
+	}
+	card := &objects.ModelCard{Reasoning: objects.ModelCardReasoning{Supported: true}, ReasoningEfforts: []string{"max", "persistent", "ultra"}}
+	m := h.db.Model.Create().SetDeveloper("openai").SetName(id).SetModelID(id).SetType(model.TypeChat).
+		SetGroup("test").SetIcon("openai").SetModelCard(card).SetSettings(&objects.ModelSettings{}).SetStatus(model.StatusDisabled).SaveX(h.ctx)
+	check(h.key.Key, source, native, legacy)
+	// A channel can expose this ID even before the card has its own association.
+	h.db.Model.UpdateOneID(m.ID).SetStatus(model.StatusEnabled).SaveX(h.ctx)
+	check(h.key.Key, completed, native, legacy)
+	require.NoError(t, h.system.SetModelSettings(h.ctx, biz.SystemModelSettings{QueryAllChannelModels: false}))
+	check(h.key.Key, `{"models":[]}`, native, legacy)
+	h.db.Model.UpdateOneID(m.ID).SetSettings(&objects.ModelSettings{Associations: []*objects.ModelAssociation{{
+		Type: "channel_model", ChannelModel: &objects.ChannelModelAssociation{ChannelID: inference.ID, ModelID: id},
+	}}}).SaveX(h.ctx)
+	check(h.key.Key, completed, native, legacy)
+	restricted := h.db.APIKey.Create().SetName("restricted").SetKey("ah-restricted").SetType(apikey.TypeUser).
+		SetUserID(h.key.UserID).SetProjectID(h.key.ProjectID).
+		SetProfiles(&objects.APIKeyProfiles{ActiveProfile: "only", Profiles: []objects.APIKeyProfile{{Name: "only", ModelIDs: []string{"other"}}}}).SaveX(h.ctx)
+	check(restricted.Key, `{"models":[]}`, native, legacy)
+	require.NoError(t, h.system.SetCodexCompatibilitySettings(h.ctx, biz.CodexCompatibilitySettings{Enabled: false, ChannelID: &h.source.ID}))
+	require.Equal(t, http.StatusNotFound, h.request(http.MethodGet, native, h.key.Key).Code)
+	check(h.key.Key, completed, legacy)
+	plain := h.request(http.MethodGet, "/v1/models?include=all", h.key.Key)
+	require.Equal(t, http.StatusOK, plain.Code)
+	require.Contains(t, plain.Body.String(), id)
+	require.NotContains(t, plain.Body.String(), "supported_reasoning_levels")
+	require.NotContains(t, plain.Body.String(), "persistent")
+	h.db.Model.UpdateOneID(m.ID).SetModelCard(&objects.ModelCard{}).SaveX(h.ctx)
+	check(h.key.Key, source, legacy)
 }
 
 func TestCodexRoutes_LegacyCatalogRequiresSource(t *testing.T) {

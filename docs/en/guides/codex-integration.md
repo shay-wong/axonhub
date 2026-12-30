@@ -117,7 +117,9 @@ Both endpoints use the catalog channel's credentials. AxonHub forwards the clien
 
 Both endpoints preserve the source's default reasoning level, existing levels and their order, instructions, context limits, service tiers, visibility, and extension fields.
 
-Codex uses `supported_reasoning_levels` to populate its picker. For `gpt-6.3-astra`, AxonHub appends a missing `persistent` option when the list includes `max`, `model_messages.persistent_instructions` is nonempty, and `model_messages.persistent_turn_budget.budget_seconds` equals `86400` (24 hours). Existing `persistent` entries are preserved. This compatibility fix leaves the default unchanged and does not add `ultra`.
+Codex reads picker options from `supported_reasoning_levels`. To add missing options, select them under **Model Management → Edit Model → Model Card → Thinking Levels**, save the card, and make sure the model is enabled. On the next request, both endpoints match the exact model ID and append only the selected levels missing from the source. If the field is absent, `null`, or an empty array, the selected levels form the list. With no matching enabled card or no selected levels, AxonHub leaves the source unchanged. Clearing a checkbox never hides an upstream option.
+
+For example, if the source lists levels through `max` for `gpt-6.3-astra` and you also select `ultra`, only `ultra` is appended. Only this exact ID offers the `persistent` checkbox and can add that level locally. Upgrades preserve saved selections. If you relied on the previous 24-hour budget rule, select and save `persistent` to keep adding it when missing. These settings affect discovery. Actual availability depends on the inference channel and account permissions.
 
 The response contains only exact, case-sensitive slug matches visible to the current API key, using the same project/profile and model-list permissions as ordinary discovery. A model or alias absent from the source is omitted; AxonHub no longer synthesizes descriptors for unknown, dated, or provider-prefixed names. Configure exposed IDs to match the source catalog. An empty intersection returns `models: []` when the source is available.
 

@@ -87,7 +87,8 @@ export function buildPiThinkingLevelMap(
     map[level] = reasoningEfforts.includes(PI_LEVEL_TO_EFFORT[level]) ? PI_LEVEL_TO_EFFORT[level] : null;
   }
 
-  return map;
+  // A card with only Codex modes would otherwise hide every Pi level.
+  return Object.values(map).some(Boolean) ? map : undefined;
 }
 
 function buildPiProviderModel(model: Model): PiProviderModel | undefined {

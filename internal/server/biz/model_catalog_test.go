@@ -606,6 +606,29 @@ func TestCatalogImportUsesOnlyReviewedRoutes(t *testing.T) {
 	require.Equal(t, original.ID, associations[0].ChannelModel.ChannelID)
 }
 
+func TestCatalogImportModelCardLevels(t *testing.T) {
+	f := catalogFixture(t)
+	f.changeCatalog(`{"providers":{"openai":{"models":[
+		{"id":"gpt-6.3-astra","reasoning_options":[{"type":"effort","values":["persistent","ultra",null,"unknown","max","ultra"]}]},
+		{"id":"gpt-6.2-astra","reasoning_options":[{"type":"effort","values":["persistent","ultra","max"]}]},
+		{"id":"gpt-6.3-astra-healthcare","reasoning_options":[{"type":"effort","values":["max"]}]}
+	]}}}`)
+	scope := CatalogImportScope{Providers: []string{"openai"}}
+	p := f.preview(t, scope)
+	for _, tc := range []struct {
+		id   string
+		want []string
+	}{
+		{"gpt-6.3-astra", []string{"max", "ultra", "persistent"}},
+		{"gpt-6.2-astra", []string{"max", "ultra"}},
+		{"gpt-6.3-astra-healthcare", []string{"max"}},
+	} {
+		require.Equal(t, []string{"applied"}, f.apply(t, scope, p, selection(t, p, tc.id)))
+		m := f.db.Model.Query().Where(model.ModelIDEQ(tc.id)).OnlyX(f.ctx)
+		require.Equal(t, tc.want, m.ModelCard.ReasoningEfforts)
+	}
+}
+
 func TestCatalogImportPartialFailureAndDetails(t *testing.T) {
 	f := catalogFixture(t)
 	f.changeCatalog(`{"providers":{"openai":{"models":[{"id":"one","name":"Vector","type":"embedding","limit":{"context":256000},"reasoning_options":[{"type":"effort","values":["high",null,"unknown","low","high"]}],"cost":{"input":3}},{"id":"two"},{"id":"three"}]}}}`)

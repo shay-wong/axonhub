@@ -16,7 +16,7 @@
 | 文档 | 描述 |
 |------|------|
 | [渠道管理](guides/channel-management.md) | 统一密钥管理、Key 策略、未保存编辑保护、日志别名、429 换 Key、重试预算、配额备用渠道去重、Vertex Key 身份、自动禁用与 Codex 预设移除 |
-| [模型管理](guides/model-management.md) | 模型映射、关联和优先级配置 |
+| [模型管理](guides/model-management.md) | 模型卡片的思考等级、模型映射、关联和优先级配置 |
 | [API Key 配置文件](guides/api-key-profiles.md) | 创建和管理 API Key 配置文件 |
 | [权限管理](guides/permissions.md) | 企业级 RBAC 访问控制配置 |
 | [负载均衡](guides/load-balance.md) | 智能路由、故障转移、Key 重试预算与指定 Key 诊断隔离 |
@@ -31,7 +31,7 @@
 | 文档 | 描述 |
 |------|------|
 | [Claude Code 集成](guides/claude-code-integration.md) | 配置 Claude Code 使用 AxonHub |
-| [Codex 集成](guides/codex-integration.md) | 配置 Codex、请求头、页面上下文命名空间、实时模型目录、推理档位、Persistent 选项与请求配置、原生 Images 兼容性 |
+| [Codex 集成](guides/codex-integration.md) | 配置 Codex、请求头、页面上下文命名空间、实时模型目录、按模型卡片补齐推理档位、Persistent 请求配置、原生 Images 兼容性 |
 | [OpenCode 集成](guides/opencode-integration.md) | 配置 OpenCode 使用 AxonHub |
 
 ### 🔌 API 参考
