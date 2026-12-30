@@ -855,6 +855,10 @@ OpenAI 格式错误响应：
 }
 ```
 
+在 `/v1/responses` 流式请求中，AxonHub 截断上游错误正文时，会在生成的 SSE `error` 事件顶层返回 `"truncated": true`。未截断时省略该字段。隐藏错误消息的策略仍然生效。
+
+`server.sse_keep_alive.before_first_token` 默认关闭。启用 SSE 保活和此选项后，如果首个 token 前已发出心跳，HTTP 响应头就已发送。此时请从 SSE 事件读取错误和截断标记。
+
 ## 工具支持
 
 AxonHub 通过 OpenAI API 格式支持**函数工具**（自定义函数调用）。但是，**不支持**各提供商特有的工具：

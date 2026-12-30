@@ -878,6 +878,10 @@ OpenAI format error responses:
 }
 ```
 
+When AxonHub truncates an upstream error body on a streaming `/v1/responses` request, it includes `"truncated": true` at the top level of the SSE `error` event it generates. It omits the field for complete error bodies. Message masking still applies.
+
+`server.sse_keep_alive.before_first_token` is off by default. With SSE keep-alives and this option enabled, the first heartbeat commits the HTTP headers. If the request fails after that heartbeat, read the error and the truncation flag from the SSE event.
+
 ## Tool Support
 
 AxonHub supports **function tools** (custom function calling) through the OpenAI API format. However, provider-specific tools are **not supported**:

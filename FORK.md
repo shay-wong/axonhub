@@ -305,6 +305,7 @@ git show --remerge-diff <merge-commit>
 
 ### U11 Upstream 错误体截断证据
 
+- `f4448261e` 引入首个 token 前心跳。心跳提交响应头后，`/v1/responses` 经 `internal/server/api/responses_stream.go` 编码扁平 SSE 错误事件。保留 `ResponseError` 和 `httpclient.Error` 的截断标记，包括策略隐藏错误正文的情况。上游覆盖两个错误类型和未截断时省略字段的回归后可移除此兼容逻辑。定位用 `git log -S'TestWritePreStreamHeartbeatError_ResponsesTruncation' -- internal/server/api/sse_pre_heartbeat_test.go`。用户说明见中英 `api-reference/openai-api.md` 错误处理章节。
 - 生命周期：`等待上游吸收`
 - 原始意图：限制异常大 upstream error body 防止 OOM，同时让调用方明确知道错误证据是否被截断。
 - 必须保持：最多保留 1 MiB；读取 `limit+1` 才能可靠判断截断；`Truncated` 从 `httpclient.Error` 贯穿 pipeline、transformer、非流式和流式 API error；只有实际截断时输出 `truncated: true`。
@@ -312,7 +313,7 @@ git show --remerge-diff <merge-commit>
 - 提交锚点：`fe27b4db`。
 - 合并审核：upstream `2d7d7c86` 重构 SSE writer 并加入默认关闭的 keep-alive；`3b7e8618` 加入 32 MiB SSE 单事件上限，`7a5a2927` 改进 secret-safe logging，`e47fed9d` 增加 SSE 写 deadline，`a0850956` 保留 WebSocket error status/detail，但都没有吸收 HTTP error body 的可靠截断证据。合并时可复用这些上游边界，不能丢掉 `limit+1` 检测以及 `Truncated` 到 Responses 非流式错误的传播。检查 JSON error、plain text、无 heartbeat/有 heartbeat streaming 和 policy-masked error。
 - 上游吸收条件：upstream 同时具备上限、可靠检测和全链路传播测试。
-- 验证：`cd llm && go test ./httpclient ./pipeline -run 'LimitsErrorResponseBody|Truncat'`；`go test ./internal/server/api -run Truncat`。
+- 验证：`cd llm && go test ./httpclient ./pipeline -run 'LimitsErrorResponseBody|Truncat'`，`go test ./internal/server/api -run 'Truncat|TestWritePreStreamHeartbeatError_'`。
 
 ### U12 Codex session header 最终规范化
 

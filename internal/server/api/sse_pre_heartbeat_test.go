@@ -4,6 +4,7 @@
 //	internal/server/api/chat.go
 //	internal/server/api/sse_pre_heartbeat.go
 //	internal/server/api/sse_encoder.go
+//	internal/server/api/responses_stream.go
 //
 // 遵循的 Rules:
 //
@@ -128,9 +129,10 @@ func TestWritePreStreamHeartbeatError_AppliesPolicyWithResponsesContract(t *test
 	handlers.writePreStreamHeartbeatError(c, pipeline.WrapUpstreamError(&llm.ResponseError{
 		StatusCode: http.StatusInternalServerError,
 		Detail: llm.ErrorDetail{
-			Message: "secret provider text",
-			Code:    "provider_code",
-			Type:    "provider_error",
+			Message:   "secret provider text",
+			Truncated: true,
+			Code:      "provider_code",
+			Type:      "provider_error",
 		},
 	}))
 
@@ -139,7 +141,31 @@ func TestWritePreStreamHeartbeatError_AppliesPolicyWithResponsesContract(t *test
 	require.Equal(t, biz.DefaultUpstreamErrorMessage, parsed["message"])
 	require.Equal(t, "provider_code", parsed["code"])
 	require.NotNil(t, parsed["sequence_number"])
+	require.Equal(t, true, parsed["truncated"])
 	require.NotContains(t, w.Body.String(), "secret provider text")
+}
+
+func TestWritePreStreamHeartbeatError_ResponsesTruncation(t *testing.T) {
+	for _, truncated := range []bool{false, true} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+
+		handlers := &ChatCompletionHandlers{streamAdapterFactory: newResponsesStreamAdapter}
+		handlers.writePreStreamHeartbeatError(c, &httpclient.Error{
+			StatusCode: http.StatusBadGateway,
+			Body:       []byte(`{"error":{"message":"upstream failed"}}`),
+			Truncated:  truncated,
+		})
+
+		event := parseSSEErrorEvent(t, w.Body.String())
+		require.Equal(t, "error", event["type"])
+		if truncated {
+			require.Equal(t, true, event["truncated"])
+		} else {
+			require.NotContains(t, event, "truncated")
+		}
+	}
 }
 
 func TestWritePreStreamHeartbeatError_ClassifiesTransportBeforePolicy(t *testing.T) {

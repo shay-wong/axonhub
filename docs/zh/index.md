@@ -38,7 +38,7 @@
 
 | 文档 | 描述 |
 |------|------|
-| [OpenAI API](api-reference/openai-api.md) | OpenAI 兼容 API 接口文档 |
+| [OpenAI API](api-reference/openai-api.md) | OpenAI 兼容接口、首个 token 前的心跳及 Responses 流式错误截断标记 |
 | [Anthropic API](api-reference/anthropic-api.md) | Anthropic 兼容 API 接口文档 |
 | [Gemini API](api-reference/gemini-api.md) | Gemini 兼容 API 接口文档 |
 | [图像生成 API](api-reference/image-generation.md) | 图像生成接口文档 |

@@ -36,6 +36,7 @@ func newResponsesStreamAdapter(ctx context.Context, stream streams.Stream[*httpc
 		code := "stream_error"
 		message := orchestrator.ExtractErrorMessage(err)
 		requestID := ""
+		var truncated bool
 		var responseErr *llm.ResponseError
 		var httpErr *httpclient.Error
 		switch {
@@ -43,18 +44,21 @@ func newResponsesStreamAdapter(ctx context.Context, stream streams.Stream[*httpc
 			code = firstNonEmpty(responseErr.Detail.Code, code)
 			message = responseErr.Detail.Message
 			requestID = responseErr.Detail.RequestID
+			truncated = responseErr.Detail.Truncated
 		case errors.As(err, &httpErr):
 			code = firstNonEmpty(upstreamErrorCodeFromHTTP(httpErr), code)
 			requestID = upstreamRequestIDFromHTTP(httpErr)
+			truncated = httpErr.Truncated
 		}
 		data, marshalErr := json.Marshal(struct {
 			responses.StreamEvent
 
 			Param     *string `json:"param"`
 			RequestID string  `json:"request_id,omitempty"`
+			Truncated bool    `json:"truncated,omitempty"`
 		}{StreamEvent: responses.StreamEvent{
 			Type: responses.StreamEventTypeError, SequenceNumber: int(nextSequence.Load()), Code: code, Message: message,
-		}, RequestID: streamErrorRequestID(ctx, requestID)})
+		}, RequestID: streamErrorRequestID(ctx, requestID), Truncated: truncated})
 		if marshalErr != nil {
 			return nil, marshalErr
 		}

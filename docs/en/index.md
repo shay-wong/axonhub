@@ -39,7 +39,7 @@ Welcome to the AxonHub documentation center! This index will help you quickly fi
 
 | Document | Description |
 |----------|-------------|
-| [OpenAI API](api-reference/openai-api.md) | OpenAI-compatible API interface documentation |
+| [OpenAI API](api-reference/openai-api.md) | OpenAI-compatible endpoints, heartbeats before the first token and Responses stream error truncation |
 | [Anthropic API](api-reference/anthropic-api.md) | Anthropic-compatible API interface documentation |
 | [Gemini API](api-reference/gemini-api.md) | Gemini-compatible API interface documentation |
 | [Image Generation API](api-reference/image-generation.md) | Image generation interface documentation |
