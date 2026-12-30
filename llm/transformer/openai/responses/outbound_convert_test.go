@@ -460,6 +460,7 @@ func TestConvertInputFromMessages_BridgedToolSearchContinuation(t *testing.T) {
 
 	require.Len(t, input.Items, 2)
 	require.Equal(t, "tool_search_call", input.Items[0].Type)
+	require.Equal(t, "completed", lo.FromPtr(input.Items[0].Status))
 	require.Equal(t, "call_search", input.Items[0].CallID)
 	require.Equal(t, "client", input.Items[0].Execution)
 	require.JSONEq(t, `{"query":"select:get_weather"}`, input.Items[0].Arguments)

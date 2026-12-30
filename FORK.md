@@ -19,11 +19,12 @@
 
 - Fork 分支：`beta`
 - Upstream 默认分支：`unstable`
-- 本次 upstream merge 的 fork parent：`5dd99a855814c853c14192d0060cd39f09a485a2`
-- 本次 upstream merge 的 upstream parent，也是本文比较基线：`19146b488d5bc4a442a20e36437450c1a511bd99`
-- 本次 merge base：`a115251a3a63e49e2bb3f30d14bcb2fd1b9df15b`
-- 审计范围：`git diff 19146b488d5bc4a442a20e36437450c1a511bd99..HEAD`
-- 本次合入 `upstream/unstable` 的 14 个上游提交覆盖 Amazon Ergo 模型、请求正文大小列、配额恢复后的渠道状态、模型抓取代理、结构化 Responses 流错误、分块事务生命周期、TypeFs 原子写入、模型价格 provider 匹配、Retry-After 溢出、仅终态 web_search_call、OpenCode Console、OpenAI 视频内容下载、unstable 版本/Responses 同族匹配和 HTTP/2 ping 健康检查。保留 fork 的渠道临时禁用、统一 Key 身份、请求 execution 备份、Responses 终态/工具/拒答兼容和 WebSocket 连接池归还不变量；手工 Responses 入站兼容调整与回归测试由 `5dd99a855814c853c14192d0060cd39f09a485a2` 的独立功能提交维护。
+- 本次 upstream merge 的 fork parent：`a92efb809f00c3d63edbc9dedf6e49340c1f3542`
+- 本次 upstream merge 的 upstream parent，也是本文比较基线：`a3a36e4ee159982825b48f9763606d074d624614`
+- 本次 merge base：`19146b488d5bc4a442a20e36437450c1a511bd99`
+- 审计范围：`git diff a3a36e4ee159982825b48f9763606d074d624614..HEAD`
+- 本次合入 3 个上游提交。`f4448261e` 增加默认关闭的首个 token 前 SSE 心跳。`b18843ca0` 保留 Responses 消息顺序、阶段和工具调用标识，并收紧 Codex WebSocket 增量回放条件。`a3a36e4ee`（PR #3342）与 fork `05f88188a` 的连接池归还修复和竞态测试等价，移除对应的 U23 条目。保留 fork 的 Persistent、Lite、Tool Search、拒答内容、工具结果 namespace 和会话头兼容。
+- 2026-12-25 合入的 14 个上游提交覆盖 Amazon Ergo 模型、请求正文大小列、配额恢复后的渠道状态、模型抓取代理、结构化 Responses 流错误、分块事务生命周期、TypeFs 原子写入、模型价格 provider 匹配、Retry-After 溢出、仅终态 web_search_call、OpenCode Console、OpenAI 视频内容下载、unstable 版本/Responses 同族匹配和 HTTP/2 ping 健康检查。保留 fork 的渠道临时禁用、统一 Key 身份、请求 execution 备份、Responses 终态/工具/拒答兼容和 WebSocket 连接池归还不变量；手工 Responses 入站兼容调整与回归测试由 `5dd99a855814c853c14192d0060cd39f09a485a2` 的独立功能提交维护。
 - 2026-12-01 合入 28 个上游提交：Responses WebSocket 迁移到 coder/websocket，并修复持续读取、大上传及 turn state；新增 OpenAI/百炼 Realtime 网关、Vertex 混合 API Key/服务账号、插件任务 GraphQL/导航角标/目录检查，收紧用户与角色权限；补全 Gemini 签名、Moonshot 采样、Ollama 参数与响应格式、Codex goal 输出及依赖升级。保留 fork 的会话/工具与原始终态、计费和失败证据、统一 Key 身份、插件授权、实时 Codex 目录及 fork 发布归属。新增 schema 重新生成；Vertex、插件任务统计、Realtime 上下文价格及候选配额的兼容修复紧接 merge 独立提交，不恢复每日 Docker 构建或 Codex 风格预设。
 - 2026-11-24 合入 5 个上游提交：插件定时任务、动态 SQL、托管表与页面访问、社区插件源码及发布分发、Claude Code OAuth 模型获取，以及 Ollama 的 seed/frequency_penalty/presence_penalty 参数。保留插件授权交集、Owner 管理边界、统一 Key 发现和禁用过滤、Codex 实时目录、部署前缀及 fork 发布归属；新增 schema 重新生成，不恢复每日 Docker 构建或 Codex 风格预设。模型同步和社区插件 workflow 的进一步兼容修复紧接 merge 独立提交，无整项 fork 能力等价吸收。
 - 2026-11-23 合入 19 个上游提交：模型批量导入及参考价格同步、保存默认汇率、渠道定时禁用/恢复、URL 前缀、插件网关中间件和独立注册表、动态 Codex 客户端版本、Guardian 父请求关联、透传推理强度映射、手工 GC 事务修复、Ollama 工具终态及依赖升级。保留 Key 身份与配额禁用所有权、候选去重/重试预算、档位和上下文价格、实时 Codex 目录及原始响应/费用语义。URL 前缀的 fork 登录/更新兼容修复在合并后独立提交；已删除的快照、风格预设和每日 Docker 构建不恢复。
@@ -199,6 +200,7 @@ git show --remerge-diff <merge-commit>
 
 ### U03 Tool Search 和跨协议工具调用语义
 
+- `b18843ca0` 将工具结果移到调用旁供 Chat 使用，转回 Responses 时按仍完整的分组恢复原始顺序。沿用 `convertInputFromMessagesWithError` 的错误返回，保留 Tool Search 的默认 `completed` 和工具结果 namespace。上游 `applyMessageItem` 同时负责普通和 reasoning 后的 assistant 消息，两处都要保留拒答文本。回归覆盖 `TestResponsesInputOrderAcrossToolCalls`、`TestResponsesAssistantPhaseSurvivesCodexRequestConversion` 和 `TestConvertInputFromMessages_BridgedToolSearchContinuation`。
 - 2026-11-16 采用 `7be600c6` 的原生 `web_search_20260209` 版本和参数保真，保留 `allowed_callers` 与已有搜索版本；未知原生版本不猜测。与 fork `tool_search_tool_regex`/`bm25`、`DeferLoading` 和流式 ServerContent 分支组合，不视为整项 Tool Search 吸收。回归：`llm/transformer/anthropic/web_search_version_test.go`、`web_search_version_behavior_test.go` 及既有 Tool Search 测试。
 - 2026-11-14 采用 `fba2d648`/`77d2f8ff` 的 HTTP bootstrap 规范化：缺少 call ID 的已识别 Codex 页面/启动输出转换成合法 user input；带 call ID 的真实工具结果及 WebSocket 路径继续保留 namespace、name、call ID 和 output。`tool_output_namespace_test.go` 分别覆盖两条 transport，不能再要求 HTTP bootstrap 保持无锚点工具输出形状。
 - 2026-11-11 工具结果 namespace 保真：`function_call_output` 和 `custom_tool_call_output` 的 namespace 通过 `Message.ToolCallNamespace` 保存，Responses/Codex 出站原样还原，内部 JSON 往返与重试不能丢失。覆盖 Codex `codex_apps_open_page`、`codex_apps_selected_page_part_1_of_1` 的 `namespace=agent`/无 call_id 形状，保留 name、call_id、output，不推断或伪造命名空间。其他协议不发送此私有字段；真实 Chat wire 再解码不能恢复其未承载的 namespace。代码：`llm/model.go`、`llm/transformer/openai/responses/inbound.go`、`outbound_convert.go`；回归：`llm/transformer/openai/responses/tool_output_namespace_test.go`（普通 Responses、Codex 官方/中转、HTTP/WebSocket、JSON 往返与换渠道）。上游 `f544bbd5` 只补 name，已合入基线 `59bb6734` 及核对时最新 `c42d57de` 仍缺此路径；上游覆盖等价工具结果回归后可移除此子项。用户文档：中英 codex-integration；当前变更定位：`git log -S'ToolCallNamespace' -- llm/model.go`；验证：`cd llm && go test ./transformer/openai/responses -run '^TestToolOutputNamespace' -count=1`。
@@ -476,19 +478,6 @@ git show --remerge-diff <merge-commit>
 - 合并审核：2026-11-19 按维护者要求采用 `ca3059fe` 的实时目录方案，删除旧静态描述及其前缀/回退行为，仅保留 `/v1` 的格式协商入口。2026-11-23 采用 `daa5d9710` 的 npm 最新稳定客户端版本查询，保留显式 client_version、渠道 Version/UA 覆盖优先级及联网失败回退；这只是查询版本回退，不是旧完整模型快照。两条目录路径必须共享处理逻辑，不能重新引入会过期的模型快照或另一套元数据合成。升级需要选择目录来源，并使用来源中存在的精确模型 ID；服务端不会强制客户端刷新或覆盖本地 `model_catalog_json`。
 - 上游吸收条件：上游具备等价的目录格式与请求头协商、并发隔离、权限过滤、完整模型元数据及回归覆盖。
 - 验证：`go test ./internal/server ./internal/server/api ./internal/server/biz -run 'TestCodexRoutes_(CallerIntersection|CatalogErrors|InvalidSource|SettingReadFailure|LiveReasoningMetadata|LegacyCatalogRequiresSource|CatalogNegotiation)|TestCodexCatalog_(ClientVersionPrecedence|ConcurrentNegotiation|PersistentPicker)|TestOpenAIHandlers_(ListModels|RetrieveModel)' -count=1`。
-
-### U23 Responses WebSocket 连接池归还竞态
-
-- 生命周期：`等待上游吸收`
-- 原始意图：渠道刷新关闭旧 executor 时，正常请求归还连接不能与关闭操作交错成永久保留的空闲连接。
-- 必须保持：归还成功租约时，在 executor 锁内同时标记连接为空闲、释放 `inFlight` 令牌并安排回收；关闭或淘汰路径先将连接标记为关闭，再唤醒排队租约；连接池按对象身份删除，不能误删替换后的连接。
-- 代码锚点：`llm/transformer/openai/responses/websocket_executor.go`、`llm/transformer/openai/responses/websocket_executor_test.go`。
-- 用户文档：维护者内部连接生命周期修复，无用户可配置行为，不新增用户文档或 CHANGELOG 条目。
-- 提交锚点：当前变更可用 `git log -S'TestWebSocketExecutorCloseAtLeaseRelease' -- llm/transformer/openai/responses/websocket_executor_test.go` 定位。
-- 合并审核：不能只比较 `Close` 是否调用 `close()`；必须检查归还与关闭的锁边界、排队租约是否能取得令牌，以及成功响应复用和 idle TTL 回收是否仍然成立。
-- 上游吸收条件：upstream 在 Responses WebSocket 连接池中提供相同的归还/关闭原子性和竞态回归。
-- 验证：`cd llm && go test -race ./transformer/openai/responses ./transformer/openai/codex -run 'WebSocket|TestWebSocketExecutorCloseAtLeaseRelease' -count=1`。
-
 
 ## Upstream Merge 审核清单
 

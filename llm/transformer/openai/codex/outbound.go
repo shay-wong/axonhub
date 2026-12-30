@@ -474,7 +474,7 @@ func (t *OutboundTransformer) CustomizeExecutor(executor pipeline.Executor) pipe
 func (t *OutboundTransformer) customizeWebSocketExecutor(executor pipeline.Executor) pipeline.Executor {
 	newExecutor := responses.NewWebSocketExecutor
 	if t.isOfficialCodex() {
-		newExecutor = responses.NewWebSocketExecutorWithCompression
+		newExecutor = responses.NewCodexWebSocketExecutor
 	}
 	if !responses.ExecutorComparable(executor) {
 		return newExecutor(executor)
