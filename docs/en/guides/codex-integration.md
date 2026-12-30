@@ -83,7 +83,7 @@ The compatibility surface used by this guide is:
 - `POST /codex/responses` — Responses HTTP/SSE inference.
 - `GET /codex/responses` — Responses WebSocket inference.
 
-The `/codex/models` endpoint fetches the selected channel's catalog and keeps only exact matches for caller-visible model IDs. It preserves upstream metadata and visibility, without synthesizing entries for aliases or unknown models. Concurrent matching fetches are shared, but there is no persistent catalog cache or bundled fallback; an unavailable catalog source can make discovery fail even when inference channels are available. It uses the selected channel's credentials, not the caller's API key.
+The `/codex/models` endpoint fetches the selected channel's catalog and keeps only exact matches for caller-visible model IDs. It preserves upstream metadata and visibility, without synthesizing entries for aliases or unknown models. There is no persistent catalog cache or bundled fallback. Discovery can fail when the source is unavailable even if inference channels are available. It uses the selected channel's credentials, not the caller's API key.
 
 ### Existing `/v1` custom-provider configuration
 
@@ -113,7 +113,11 @@ Codex discovery requests `GET /v1/models?client_version=0.169.1`. AxonHub treats
 
 Before using Codex discovery, select a Codex channel under **System Settings > Codex Compatibility**. Existing installations using the old bundled `/v1` catalog must select this source after upgrading. The `/v1` entrypoint only requires the selected source, not the compatibility switch. The source channel can remain disabled for inference. A missing or invalid source returns HTTP 503; an upstream failure or invalid catalog returns HTTP 502.
 
-Each discovery fetches the selected channel's native catalog with the requested client version, using that channel's credentials. The caller's key and cookies are not forwarded. Matching concurrent requests share a fetch; there is no persistent catalog cache or bundled fallback. Default and supported reasoning levels, instructions, context limits, service tiers, model order, visibility, and future metadata fields are preserved from the source.
+Both endpoints use the catalog channel's credentials. AxonHub forwards the client's `Originator` and `X-Codex-Beta-Features`, defaulting to `axonhub` and `remote_compaction_v2` respectively. Unconditional header overrides on the source channel can set or remove these values. Catalog requests use `codex_cli_rs/<version>` unless the channel specifies a `User-Agent`. AxonHub keeps the caller's key, cookies, account ID, session metadata, and original `User-Agent` private. Concurrent requests can share a fetch only when the source, version, and both negotiation headers match.
+
+Both endpoints preserve the source's default reasoning level, existing levels and their order, instructions, context limits, service tiers, visibility, and extension fields.
+
+Codex uses `supported_reasoning_levels` to populate its picker. For `gpt-6.3-astra`, AxonHub appends a missing `persistent` option when the list includes `max`, `model_messages.persistent_instructions` is nonempty, and `model_messages.persistent_turn_budget.budget_seconds` equals `86400` (24 hours). Existing `persistent` entries are preserved. This compatibility fix leaves the default unchanged and does not add `ultra`.
 
 The response contains only exact, case-sensitive slug matches visible to the current API key, using the same project/profile and model-list permissions as ordinary discovery. A model or alias absent from the source is omitted; AxonHub no longer synthesizes descriptors for unknown, dated, or provider-prefixed names. Configure exposed IDs to match the source catalog. An empty intersection returns `models: []` when the source is available.
 
@@ -125,6 +129,10 @@ curl -fsS 'http://127.0.0.1:8090/v1/models?client_version=0.169.1' \
 ```
 
 This updates the response when Codex makes a discovery request; it does not force the client to refresh. Refresh behavior depends on the client version and provider authentication. An existing local `model_catalog_json` override continues to select the local catalog. Explicitly selecting a model and sending chat requests remains a separate path.
+
+#### Persistent reasoning
+
+To use [persistent reasoning in the OpenAI Responses API](https://developers.openai.com/api/docs/guides/persistent-reasoning) with a supported model, set `reasoning.experimental.persistent.deadline` to `"24h"`, include the `{"type":"clock"}` tool, and omit `reasoning.effort`. AxonHub preserves the supplied persistent configuration and clock tool when rebuilding Responses or Codex requests over HTTP and WebSocket. Availability depends on the inference channel. The 24-hour budget does not extend gateway timeouts.
 
 #### Trace aggregation by conversation (important)
 Enable the built-in Codex trace extraction to reuse the `Session_id` header as the trace ID:

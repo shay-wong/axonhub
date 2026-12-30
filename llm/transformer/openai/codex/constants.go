@@ -57,3 +57,8 @@ const (
 	// Codex CLI sends, used when a non-Codex inbound client omits the header.
 	fabricatedBetaFeatures = "remote_compaction_v2"
 )
+
+// UserAgentForVersion returns the Codex User-Agent for a resolved client version.
+func UserAgentForVersion(version string) string {
+	return codexUserAgentPrefix + version
+}

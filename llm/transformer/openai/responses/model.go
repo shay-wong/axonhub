@@ -179,14 +179,19 @@ type Reasoning struct {
 	// The reasoning context scope requested by internal Responses features.
 	// Responses Lite requires "all_turns" when this field is emitted.
 	Context string `json:"context,omitempty"`
-	// The effort level for reasoning. Any of "low", "medium", "high".
-	Effort string `json:"effort,omitempty"`
+	// Fixed reasoning effort. Persistent reasoning is configured separately.
+	Effort       string                 `json:"effort,omitempty"`
+	Experimental *ReasoningExperimental `json:"experimental,omitempty"`
 	// Whether to generate a summary of the reasoning. Any of "auto", "concise", "detailed".
 	GenerateSummary string `json:"generate_summary,omitempty"`
 	// The summary type. Any of "auto", "concise", "detailed".
 	Summary string `json:"summary,omitempty"`
 	// Maximum number of reasoning tokens.
 	MaxTokens *int64 `json:"max_tokens,omitempty"`
+}
+
+type ReasoningExperimental struct {
+	Persistent json.RawMessage `json:"persistent,omitempty"`
 }
 
 // StreamOptions represents options for streaming responses.

@@ -949,24 +949,24 @@ func convertStreamOptions(src *llm.StreamOptions, metadata map[string]any) *Stre
 // Only one of "reasoning.effort" and "reasoning.max_tokens" can be specified.
 // Priority is given to effort when both are present.
 func convertReasoning(req *llm.Request) *Reasoning {
-	reasoningContext := ""
+	reasoning := &Reasoning{
+		Effort:    req.ReasoningEffort,
+		MaxTokens: req.ReasoningBudget,
+	}
 	if requestExt := openAIResponsesRequestExtensions(req); requestExt != nil {
-		reasoningContext = requestExt.ReasoningContext
+		reasoning.Context = requestExt.ReasoningContext
+		if len(requestExt.ReasoningPersistent) > 0 {
+			reasoning.Experimental = &ReasoningExperimental{Persistent: requestExt.ReasoningPersistent}
+		}
 	}
 
 	// Check if any reasoning-related fields are present
-	hasReasoningFields := reasoningContext != "" ||
+	hasReasoningFields := reasoning.Context != "" || reasoning.Experimental != nil ||
 		req.ReasoningEffort != "" ||
 		req.ReasoningBudget != nil ||
 		req.ReasoningSummary != nil
 	if !hasReasoningFields {
 		return nil
-	}
-
-	reasoning := &Reasoning{
-		Context:   reasoningContext,
-		Effort:    req.ReasoningEffort,
-		MaxTokens: req.ReasoningBudget,
 	}
 
 	// Handle summary field (generate_summary is already merged at inbound)

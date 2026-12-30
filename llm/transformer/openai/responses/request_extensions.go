@@ -29,12 +29,7 @@ func attachOpenAIResponsesRequestExtensions(chatReq *llm.Request, req *Request, 
 	}
 
 	raw := parseRawRequestFragments(rawBody)
-	reasoningContext := ""
-	if req.Reasoning != nil {
-		reasoningContext = req.Reasoning.Context
-	}
 	requestExt := &llm.OpenAIResponsesRequestExtensions{
-		ReasoningContext:        reasoningContext,
 		RawFields:               selectRawRequestFields(raw.Fields, rawCreateRequestFields),
 		RawTools:                buildRawOnlyToolFragments(req.Tools, raw.Tools),
 		ToolSignatures:          buildRepresentedToolSignatures(req.Tools),
@@ -42,8 +37,16 @@ func attachOpenAIResponsesRequestExtensions(chatReq *llm.Request, req *Request, 
 		RawInputItems:           buildRawOnlyInputFragments(req.Input, raw.InputItems),
 		OmittedInputItemIndices: buildOmittedInputItemIndices(req.Input),
 	}
+	if req.Reasoning != nil {
+		requestExt.ReasoningContext = req.Reasoning.Context
+		if req.Reasoning.Experimental != nil {
+			requestExt.ReasoningPersistent = req.Reasoning.Experimental.Persistent
+		}
+	}
 
-	if requestExt.ReasoningContext == "" && len(requestExt.RawFields) == 0 && len(requestExt.RawTools) == 0 && len(requestExt.RawToolChoice) == 0 && len(requestExt.RawInputItems) == 0 && len(requestExt.OmittedInputItemIndices) == 0 {
+	if requestExt.ReasoningContext == "" && len(requestExt.ReasoningPersistent) == 0 &&
+		len(requestExt.RawFields) == 0 && len(requestExt.RawTools) == 0 && len(requestExt.RawToolChoice) == 0 &&
+		len(requestExt.RawInputItems) == 0 && len(requestExt.OmittedInputItemIndices) == 0 {
 		return
 	}
 

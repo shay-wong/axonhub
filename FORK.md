@@ -61,7 +61,7 @@ git show --remerge-diff <merge-commit>
 ## Fork 发布版本
 
 - 上游版本取已合入的 upstream parent 所包含的发布标签。当前基线包含 `v1.0.0-rc.6`（`8f550466`），源码中的 `internal/build/VERSION` 仍为 `v1.0.0-beta9`，不用于确定发布基线。
-- 维护者在目标提交上创建并推送 `<upstream-version>-fork.<N>` 标签。上游版本变化时从 `fork.1` 开始，同一上游版本按已发布的最高修订号递增。远端已有 `v1.0.0-rc.6-fork.2`（`722ac1c09`），同一基线的下一候选为 `v1.0.0-rc.6-fork.3`，发布前须核对远端标签和 Release。
+- 维护者在目标提交上创建并推送 `<upstream-version>-fork.<N>` 标签。上游版本变化时从 `fork.1` 开始，同一上游版本按已发布的最高修订号递增。发布前核对远端标签和 GitHub Releases，确认候选版本尚未占用。
 - `.github/workflows/stable-fork-release.yml` 校验新标签格式，从推送事件读取版本和提交。工作流不查询上游最新版本、不计算修订号，也不创建或推送标签。
 
 ## 长期保留
@@ -183,7 +183,9 @@ git show --remerge-diff <merge-commit>
 - 上游吸收条件：upstream 具备相同状态机、错误分类、权限和前端回归测试。
 - 验证：`go test ./internal/server/biz ./internal/server/orchestrator -run 'DisableAPIKey|AutoDisable|CredentialAgnostic|TransportFailure'`；`cd frontend && node --test src/features/channels/data/channel-status-policy.test.mjs src/features/channels/data/disabled-api-key-status.test.mjs src/features/channels/data/disabled-api-key-dialog-contract.test.mjs`。
 
-### U02 Codex Responses Lite 字段和约束保真
+### U02 Codex Responses Lite 与 Persistent 推理参数保真
+
+- Persistent 与 Lite 可以独立使用。重建 Responses/Codex 请求时，通过 `ProviderExtensions` 保留并深拷贝显式的 `reasoning.experimental.persistent`，沿用原始工具保留逻辑传递 `clock`，不自动指定固定 effort 或启用后台模式。上游覆盖 HTTP/WebSocket 转换和深拷贝后可移除此子项。回归见 `llm/transformer/openai/responses/protocol_identity_test.go`，用户文档见 `docs/en/guides/codex-integration.md` 和 `docs/zh/guides/codex-integration.md`。本次修复定位用 `git log -S'ReasoningPersistent' -- llm/provider_extensions.go`。
 
 - 上游吸收：经维护者确认采用 `e863c6fe`，`additional_tools` 在所有 Responses/Codex/Compact 转发中保留，非 Responses 协议转换明确返回 400 并停止重试和换渠道。删除本地 `da0a97b8` 的保留开关，普通 Responses 不再过滤此条目，目标不支持时由目标服务拒绝。该工具透传修复已由上游替代，不再作为 fork 差异；本条仍记录尚未吸收的显式 Lite header/context、parallel tool calls 和 clone/retry 约束。
 - 生命周期：`等待上游吸收`
@@ -193,7 +195,7 @@ git show --remerge-diff <merge-commit>
 - 提交锚点：`f60fb767`、`753b2f26`。
 - 合并审核：upstream `a6bfffa8` 已吸收 polymorphic `reasoning_content` 和 Responses body pass-through 时的 Codex metadata header allowlist，`c0233704` 补充 Codex identity headers，`6f9bfc5f` 又补齐缺失的 Lite reasoning context 并覆盖真实 inbound-to-Codex-outbound 路径；`49ade6f2` 支持兼容 relay 返回 completed JSON，但会删除 relay 上调用方明确发送的 Lite header；`e2b726eb` 扩展 raw request fields、HTTP/WebSocket continuation 和 pass-through 契约，但仍未覆盖 Lite header/context 对、`parallel_tool_calls` 与 clone/retry。保留 JSON fallback，同时确保显式 Lite 在官方和兼容 relay 都不丢失、缺失 context 补为 `all_turns`。必须同时比较 headers 和 JSON body；只保留 Lite header 而丢失 context 会形成 upstream 拒绝的非法组合。
 - 上游吸收条件：upstream 有真实 inbound-to-Codex-outbound 测试，覆盖 context、parallel tool calls、clone 和 retry。
-- 验证：`cd llm && go test ./transformer/openai/codex ./transformer/openai/responses -run 'ResponsesLiteRequirements|ConvertReasoning'`。
+- 验证：`cd llm && go test ./transformer/openai/codex ./transformer/openai/responses -run 'ResponsesLiteRequirements|ConvertReasoning|TestResponsesPersistentReasoning' -count=1`。
 
 ### U03 Tool Search 和跨协议工具调用语义
 
@@ -466,12 +468,14 @@ git show --remerge-diff <merge-commit>
 - 生命周期：`等待上游吸收`
 - 原始意图：Codex 目录刷新不能因普通 OpenAI `data/id` 格式而解析失败，也不能因不完整元数据覆盖而丢失模型指令、上下文和工具能力。
 - 必须保持：`/v1/models` 的非空 `client_version` 参数选择 `models/slug` 格式；普通请求及单独 `include=all` 保持原格式。Codex 请求直接复用上游 `CodexCompatibilityHandlers.ListModels`，通过选定的 Codex 渠道实时获取目录，按调用者可见 ID 精确取交集；来源可用时空交集返回 `models: []`，响应不得泄露其他 Key/项目的模型。完整保留来源的推理默认值和档位、instructions、工具、上下文、扩展字段、顺序及 visibility。不再维护内置快照或合成未知/前缀别名的描述。来源凭据不来自调用者；未配置来源返回 503，上游不可用或目录非法返回 502。`/v1` 发现需要配置目录来源，但不要求开启 `/codex` 兼容开关。
-- 代码锚点：`internal/server/api/openai.go`、`internal/server/api/codex_compatibility.go`、`internal/server/biz/codex_catalog.go`、`internal/server/codex_models_routes_test.go`。
+- 两个入口向来源传递显式 `Originator` 和 `X-Codex-Beta-Features`，按渠道、版本和这两个值隔离并发查询。允许来源渠道覆盖或删除协商头。先应用渠道 UA 覆盖（包括 copy/rename），再用查询版本生成缺省 UA。禁止复制调用方的账号、凭据、原始 UA 或会话头。不得根据 Persistent 指令和预算推断固定推理档位。
+- 目录显示兼容仅作用于调用者可见的 `gpt-6.3-astra`。当来源已有 `max` 且 `model_messages.persistent_instructions` 非空、`model_messages.persistent_turn_budget.budget_seconds` 为 `86400` 时，在 `supported_reasoning_levels` 末尾补缺失的 `persistent`。保留既有条目及描述、默认值、未知字段和原始共享数据。不添加 `ultra`，不修改普通 OpenAI 列表或推理参数。来源已稳定提供该项时可移除此兼容逻辑。定位用 `git log -S'codexPickerModel' -- internal/server/biz/codex_catalog.go`。
+- 代码锚点：`internal/server/api/openai.go`、`internal/server/api/codex_compatibility.go`、`internal/server/biz/codex_catalog.go`、`llm/transformer/openai/codex/constants.go`、`internal/server/codex_models_routes_test.go`、`internal/server/biz/codex_catalog_test.go`。
 - 用户文档：`docs/en/guides/codex-integration.md`、`docs/zh/guides/codex-integration.md`，各语言索引及 README；用户影响记录在 `CHANGELOG.md` 的 `Unreleased`。
-- 提交锚点：本次修复可用 `git log -S'listCodexModels' -- internal/server/api/openai.go` 定位。
+- 提交锚点：格式分流见 `git log -S'listCodexModels' -- internal/server/api/openai.go`，本次协商修复用 `git log -S'FetchCodexCatalogForClient' -- internal/server/biz/codex_catalog.go` 定位。
 - 合并审核：2026-11-19 按维护者要求采用 `ca3059fe` 的实时目录方案，删除旧静态描述及其前缀/回退行为，仅保留 `/v1` 的格式协商入口。2026-11-23 采用 `daa5d9710` 的 npm 最新稳定客户端版本查询，保留显式 client_version、渠道 Version/UA 覆盖优先级及联网失败回退；这只是查询版本回退，不是旧完整模型快照。两条目录路径必须共享处理逻辑，不能重新引入会过期的模型快照或另一套元数据合成。升级需要选择目录来源，并使用来源中存在的精确模型 ID；服务端不会强制客户端刷新或覆盖本地 `model_catalog_json`。
-- 上游吸收条件：上游具备等价的目录格式协商、权限过滤、完整模型元数据及回归覆盖。
-- 验证：`go test ./internal/server ./internal/server/api -run 'TestCodexRoutes_(CallerIntersection|CatalogErrors|InvalidSource|SettingReadFailure|LiveReasoningMetadata|LegacyCatalogRequiresSource)|TestOpenAIHandlers_(ListModels|RetrieveModel)' -count=1`。
+- 上游吸收条件：上游具备等价的目录格式与请求头协商、并发隔离、权限过滤、完整模型元数据及回归覆盖。
+- 验证：`go test ./internal/server ./internal/server/api ./internal/server/biz -run 'TestCodexRoutes_(CallerIntersection|CatalogErrors|InvalidSource|SettingReadFailure|LiveReasoningMetadata|LegacyCatalogRequiresSource|CatalogNegotiation)|TestCodexCatalog_(ClientVersionPrecedence|ConcurrentNegotiation|PersistentPicker)|TestOpenAIHandlers_(ListModels|RetrieveModel)' -count=1`。
 
 ### U23 Responses WebSocket 连接池归还竞态
 

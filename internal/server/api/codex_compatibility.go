@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/privacy"
 	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/internal/server/middleware"
+	"github.com/looplj/axonhub/llm/transformer/openai/codex"
 )
 
 type CodexCompatibilityHandlers struct {
@@ -110,7 +112,11 @@ func (h *CodexCompatibilityHandlers) ListModels(c *gin.Context) {
 		if settings.ChannelID == nil {
 			return nil, &biz.CodexCatalogError{Status: 503, Message: "Codex catalog source is unavailable"}
 		}
-		return h.Channels.FetchCodexCatalog(bypassCtx, *settings.ChannelID, c.Query("client_version"))
+		return h.Channels.FetchCodexCatalogForClient(bypassCtx, *settings.ChannelID, biz.CodexCatalogClient{
+			Version:      c.Query("client_version"),
+			Originator:   c.GetHeader("Originator"),
+			BetaFeatures: strings.Join(c.Request.Header.Values(codex.BetaFeaturesHeader), ","),
+		})
 	})
 	if err != nil {
 		if catalogErr, ok := errors.AsType[*biz.CodexCatalogError](err); ok {

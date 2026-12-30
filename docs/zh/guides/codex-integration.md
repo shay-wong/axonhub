@@ -83,7 +83,7 @@ AxonHub 启动时会访问 `registry.npmjs.org`，查询 `@openai/codex` 的 `la
 - `POST /codex/responses`：Responses HTTP/SSE 推理。
 - `GET /codex/responses`：Responses WebSocket 推理。
 
-`/codex/models` 会从选定渠道获取目录，只保留与调用者可见模型 ID 完全一致的条目。它保留上游元数据与显示状态，不为别名或未知模型补充条目。同一来源和版本的并发拉取会合并，但没有持久目录缓存或内置回退；即使推理渠道可用，目录来源不可用也可能导致刷新失败。拉取使用选定渠道的凭据，不转发调用者的 API Key。
+`/codex/models` 会从选定渠道获取目录，只保留与调用者可见模型 ID 完全一致的条目。它保留上游元数据与显示状态，不为别名或未知模型补充条目。目录没有持久缓存或内置回退。即使推理渠道可用，目录来源不可用也可能导致刷新失败。拉取使用选定渠道的凭据，不转发调用者的 API Key。
 
 ### 既有 `/v1` 自定义 provider 配置
 
@@ -113,7 +113,11 @@ Codex 使用 `GET /v1/models?client_version=0.169.1` 发现模型。AxonHub 将�
 
 使用 Codex 模型发现前，请在**系统设置 > Codex 兼容**中选择一个 Codex 渠道作为目录来源。此前使用 `/v1` 内置目录的实例升级后需要选择来源。`/v1` 入口只要求选定来源，无需开启兼容开关；来源渠道可保持禁用，不参与推理路由。未配置或来源无效时返回 HTTP 503；上游失败或目录格式无效时返回 HTTP 502。
 
-每次发现请求都使用来源渠道的凭据，携带客户端版本读取原生目录，不转发调用者的 Key 或 Cookie。同一来源和版本的并发请求会合并，没有持久目录缓存或内置回退。默认及支持的推理强度、提示词、上下文限制、服务档位、模型顺序、显示状态和未来扩展字段均按来源原样保留。
+两个入口都使用目录来源渠道的凭据。AxonHub 向来源传递客户端的 `Originator` 和 `X-Codex-Beta-Features`，缺省时分别使用 `axonhub` 和 `remote_compaction_v2`。来源渠道可通过无条件的请求头覆盖设置或删除这两个值。目录查询默认使用 `codex_cli_rs/<版本>`，渠道指定的 `User-Agent` 优先。调用方的 Key、Cookie、账号 ID、会话信息和原始 `User-Agent` 不会转发。仅来源、版本和这两个协商头都相同的并发请求可以共享一次查询。
+
+两个入口都保留来源的默认推理强度、已有档位及其顺序、提示词、上下文限制、服务档位、显示状态和扩展字段。
+
+Codex 通过 `supported_reasoning_levels` 显示推理选项。对于 `gpt-6.3-astra`，若已有 `max`、`model_messages.persistent_instructions` 非空且 `model_messages.persistent_turn_budget.budget_seconds` 为 `86400`（24 小时），AxonHub 会在列表末尾补上缺少的 `persistent` 选项。已有的 `persistent` 条目保持原样。此兼容处理不会添加 `ultra` 或改变默认选项。
 
 响应只包含与当前 API Key 可见模型 ID 精确匹配的条目，匹配区分大小写，沿用普通列表的项目、配置文件权限和模型列表设置。来源目录中没有的模型或别名会被省略，不再为未知模型、日期后缀或 provider 前缀名称合成描述。请让暴露的模型 ID 与来源目录一致。来源可用但没有交集时返回 `models: []`。
 
@@ -125,6 +129,10 @@ curl -fsS 'http://127.0.0.1:8090/v1/models?client_version=0.169.1' \
 ```
 
 此变更更新 Codex 发起目录请求后的响应，不会强制客户端刷新。刷新行为取决于客户端版本和 provider 认证方式；已有本地 `model_catalog_json` 配置仍会使用本地目录。手动指定模型后发送聊天请求仍是独立路径。
+
+#### Persistent 推理
+
+使用 [OpenAI Responses API 的 Persistent 模式](https://developers.openai.com/api/docs/guides/persistent-reasoning)时，在支持该模式的模型上设置 `reasoning.experimental.persistent.deadline` 为 `"24h"`，提供 `{"type":"clock"}` 工具并省略 `reasoning.effort`。AxonHub 在 HTTP 和 WebSocket 之间重建 Responses 或 Codex 请求时会保留显式传入的 Persistent 配置和时钟工具。实际可用性由推理渠道决定，24 小时预算不会改变网关的请求超时。
 
 #### 按对话聚合 Trace（重要）
 开启内置 Codex 追踪提取后，AxonHub 会将 `Session_id` header 作为 trace ID 使用：

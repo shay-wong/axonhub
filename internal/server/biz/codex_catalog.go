@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tidwall/sjson"
 
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/ent"
@@ -67,7 +70,11 @@ func (c *CodexCatalog) Intersect(ids []string) ([]byte, error) {
 	models := make([]json.RawMessage, 0, len(c.models))
 	for i, slug := range c.slugs {
 		if _, ok := visible[slug]; ok {
-			models = append(models, c.models[i])
+			model, err := codexPickerModel(slug, c.models[i])
+			if err != nil {
+				return nil, fmt.Errorf("prepare Codex picker model: %w", err)
+			}
+			models = append(models, model)
 		}
 	}
 	fields := make(map[string]json.RawMessage, len(c.fields))
@@ -80,17 +87,72 @@ func (c *CodexCatalog) Intersect(ids []string) ([]byte, error) {
 	return json.Marshal(fields)
 }
 
+// Some Astra catalogs include the 24-hour Persistent configuration but omit
+// the picker entry. Leave other budgets and fixed reasoning efforts untouched.
+func codexPickerModel(slug string, raw json.RawMessage) (json.RawMessage, error) {
+	if slug != "gpt-6.3-astra" {
+		return raw, nil
+	}
+	var model struct {
+		Messages struct {
+			Instructions string `json:"persistent_instructions"`
+			Budget       struct {
+				Seconds int64 `json:"budget_seconds"`
+			} `json:"persistent_turn_budget"`
+		} `json:"model_messages"`
+		Levels []struct {
+			Effort string `json:"effort"`
+		} `json:"supported_reasoning_levels"`
+	}
+	if err := json.Unmarshal(raw, &model); err != nil ||
+		strings.TrimSpace(model.Messages.Instructions) == "" || model.Messages.Budget.Seconds != 24*60*60 {
+		return raw, nil
+	}
+	hasMax := false
+	for _, level := range model.Levels {
+		switch level.Effort {
+		case "", "persistent":
+			return raw, nil
+		case "max":
+			hasMax = true
+		}
+	}
+	if !hasMax {
+		return raw, nil
+	}
+
+	// Patch only the visible response. The raw catalog may be shared by callers.
+	return sjson.SetBytes(raw, fmt.Sprintf("supported_reasoning_levels.%d", len(model.Levels)), map[string]string{
+		"effort":      "persistent",
+		"description": "Work toward a goal across multiple attempts until the deadline",
+	})
+}
+
+// CodexCatalogClient contains only the caller signals used for catalog negotiation.
+// Credentials, account identity and User-Agent belong to the source channel.
+type CodexCatalogClient struct {
+	Version      string
+	Originator   string
+	BetaFeatures string
+}
+
 func (svc *ChannelService) FetchCodexCatalog(ctx context.Context, channelID int, version string) (*CodexCatalog, error) {
-	version = normalizeCodexClientVersion(version)
-	flightVersion := version
+	return svc.FetchCodexCatalogForClient(ctx, channelID, CodexCatalogClient{Version: version})
+}
+
+func (svc *ChannelService) FetchCodexCatalogForClient(ctx context.Context, channelID int, client CodexCatalogClient) (*CodexCatalog, error) {
+	client.Version = normalizeCodexClientVersion(client.Version)
+	flightVersion := client.Version
 	if flightVersion == "" {
 		flightVersion = "default:" + svc.resolveCodexClientVersion(nil).Version
 	}
-	result := svc.codexCatalogSF.DoChan(fmt.Sprintf("%d:%s", channelID, flightVersion), func() (any, error) {
+	// Concurrent clients can receive different catalogs at the same version.
+	key := fmt.Sprintf("%d:%s:%q:%q", channelID, flightVersion, client.Originator, client.BetaFeatures)
+	result := svc.codexCatalogSF.DoChan(key, func() (any, error) {
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 		fetchCtx = ent.NewContext(fetchCtx, svc.db)
-		return svc.fetchCodexCatalog(fetchCtx, channelID, version)
+		return svc.fetchCodexCatalog(fetchCtx, channelID, client)
 	})
 	select {
 	case <-ctx.Done():
@@ -107,7 +169,7 @@ func (svc *ChannelService) FetchCodexCatalog(ctx context.Context, channelID int,
 	}
 }
 
-func (svc *ChannelService) fetchCodexCatalog(ctx context.Context, channelID int, version string) (*CodexCatalog, error) {
+func (svc *ChannelService) fetchCodexCatalog(ctx context.Context, channelID int, client CodexCatalogClient) (*CodexCatalog, error) {
 	entity, err := svc.db.Channel.Get(ctx, channelID)
 	if err != nil || entity.Type != channel.TypeCodex {
 		return nil, &CodexCatalogError{Status: 503, Message: "Codex catalog source is unavailable"}
@@ -136,6 +198,7 @@ func (svc *ChannelService) fetchCodexCatalog(ctx context.Context, channelID int,
 		baseURL = "http://" + strings.TrimPrefix(baseURL, "ws://")
 	}
 	ops := channelHeaderOverrideOperations(entity)
+	version := client.Version
 	if version == "" {
 		version = svc.resolveCodexClientVersion(ops).Version
 	}
@@ -143,14 +206,25 @@ func (svc *ChannelService) fetchCodexCatalog(ctx context.Context, channelID int,
 	if err != nil {
 		return nil, &CodexCatalogError{Status: 502, Message: "Codex catalog authentication failed"}
 	}
-	// Restrict compatibility overrides to client identity headers.
-	identityHeaders := http.Header{"Version": {version}}
+	// Keep credentials out of channel copy/rename operations. Only these
+	// negotiation headers may be written back to the authenticated request.
+	identityHeaders := http.Header{
+		"Version":                {version},
+		"Originator":             {cmp.Or(client.Originator, req.Headers.Get("Originator"))},
+		codex.BetaFeaturesHeader: {cmp.Or(client.BetaFeatures, req.Headers.Get(codex.BetaFeaturesHeader))},
+	}
 	ApplyModelFetchHeaderOverrides(identityHeaders, ops)
 	if _, ok := identityHeaders["Version"]; !ok {
 		req.Headers.Del("Version")
 	}
-	if userAgent := identityHeaders.Values("User-Agent"); len(userAgent) > 0 {
-		req.Headers["User-Agent"] = userAgent
+	// Copy and rename append values, so supply the default UA only after overrides.
+	req.Headers.Set("User-Agent", cmp.Or(identityHeaders.Get("User-Agent"), codex.UserAgentForVersion(version)))
+	for _, name := range []string{"Originator", codex.BetaFeaturesHeader} {
+		if values := identityHeaders.Values(name); len(values) > 0 {
+			req.Headers[name] = values
+		} else {
+			req.Headers.Del(name)
+		}
 	}
 	native := *httpClient.GetNativeClient()
 	previous := native.CheckRedirect

@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- Both Codex catalog endpoints now expose a missing Persistent option for GPT-6.3 Astra when the source includes `max`, Persistent instructions, and a 24-hour turn budget. Discovery respects `Originator` and `X-Codex-Beta-Features` across concurrent lookups. Responses and Codex requests retain explicit persistent reasoning settings across HTTP and WebSocket conversions.
 - Preserved permission-checked login returns and post-update health checks when AxonHub is deployed under a URL prefix.
 
 - Preserved saved Fast/Ultrafast overrides during endpoint model-price synchronization and prevented duplicate versions on unchanged prices. Cache-write variant prices can now be edited and saved without an aggregate rate.

@@ -142,6 +142,59 @@ func TestCodexRoutes_LiveReasoningMetadata(t *testing.T) {
 	}
 }
 
+func TestCodexRoutes_CatalogNegotiation(t *testing.T) {
+	h := newCodexRouteHarness(t)
+	const model = `{"models":[{"slug":"gpt-6.3-astra","default_reasoning_level":"low",
+		"model_messages":{"persistent_instructions":"test","persistent_turn_budget":{"budget_seconds":86400,"instructions":"test","deadline_template":"test"}},
+		"supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"},{"effort":"max"}`
+	const limited = model + `]}]}`
+	const completed = model + `,{"effort":"persistent","description":"Work toward a goal across multiple attempts until the deadline"}]}]}`
+	const extended = model + `,{"effort":"ultra"},{"effort":"persistent","description":"Source description"}]}]}`
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "0.180.0", r.URL.Query().Get("client_version"))
+		assert.Equal(t, "0.180.0", r.Header.Get("Version"))
+		assert.Equal(t, "codex_cli_rs/0.180.0", r.UserAgent())
+		assert.Equal(t, "Bearer upstream", r.Header.Get("Authorization"))
+		for _, name := range []string{"Chatgpt-Account-Id", "Cookie", "Session-Id", "X-Codex-Turn-Metadata", "X-Title"} {
+			assert.Empty(t, r.Header.Values(name), name)
+		}
+		// This test source varies its catalog by client. It does not assume a real feature flag.
+		if r.Header.Get("Originator") == "test-client" && r.Header.Get("X-Codex-Beta-Features") == "test-a,test-b" {
+			_, _ = w.Write([]byte(extended))
+			return
+		}
+		assert.Equal(t, "axonhub", r.Header.Get("Originator"))
+		assert.Equal(t, "remote_compaction_v2", r.Header.Get("X-Codex-Beta-Features"))
+		_, _ = w.Write([]byte(limited))
+	}))
+	defer upstream.Close()
+	h.db.Channel.UpdateOneID(h.source.ID).SetBaseURL(upstream.URL).SetSupportedModels([]string{"gpt-6.3-astra"}).SaveX(h.ctx)
+	built, err := h.channels.GetChannel(h.ctx, h.source.ID)
+	require.NoError(t, err)
+	h.channels.SetEnabledChannelsForTest([]*biz.Channel{built})
+	require.NoError(t, h.system.SetModelSettings(h.ctx, biz.SystemModelSettings{QueryAllChannelModels: true}))
+	require.NoError(t, h.system.SetCodexCompatibilitySettings(h.ctx, biz.CodexCompatibilitySettings{Enabled: true, ChannelID: &h.source.ID}))
+
+	for _, path := range []string{"/codex/models?client_version=0.180.0", "/v1/models?client_version=0.180.0"} {
+		result := h.request(http.MethodGet, path, h.key.Key)
+		require.Equal(t, http.StatusOK, result.Code, result.Body.String())
+		require.JSONEq(t, completed, result.Body.String(), path)
+
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+h.key.Key)
+		req.Header.Set("Originator", "test-client")
+		req.Header.Add("X-Codex-Beta-Features", "test-a")
+		req.Header.Add("X-Codex-Beta-Features", "test-b")
+		for _, name := range []string{"User-Agent", "Version", "Chatgpt-Account-Id", "Cookie", "Session-Id", "X-Codex-Turn-Metadata", "X-Title"} {
+			req.Header.Set(name, "private")
+		}
+		result = httptest.NewRecorder()
+		h.router.ServeHTTP(result, req)
+		require.Equal(t, http.StatusOK, result.Code, result.Body.String())
+		require.JSONEq(t, extended, result.Body.String(), path)
+	}
+}
+
 func TestCodexRoutes_LegacyCatalogRequiresSource(t *testing.T) {
 	h := newCodexRouteHarness(t)
 	result := h.request(http.MethodGet, "/v1/models?client_version=0.169.1", h.key.Key)

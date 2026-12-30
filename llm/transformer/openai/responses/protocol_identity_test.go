@@ -5,13 +5,75 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/auth"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/oauth"
 	"github.com/looplj/axonhub/llm/transformer"
+	"github.com/looplj/axonhub/llm/transformer/openai/codex"
 	"github.com/looplj/axonhub/llm/transformer/openai/responses"
 )
+
+func TestResponsesPersistentReasoning(t *testing.T) {
+	const body = `{"model":"gpt-6.3-astra","input":"verify","tools":[{"type":"clock"}],"reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}}`
+	for _, transport := range []string{responses.TransportHTTP, responses.TransportWebSocket} {
+		standard, err := responses.NewOutboundTransformerWithConfig(&responses.Config{
+			BaseURL: "https://example.invalid", Transport: transport, APIKeyProvider: auth.NewStaticKeyProvider("test-key"),
+		})
+		require.NoError(t, err)
+		native, err := codex.NewOutboundTransformer(codex.Params{
+			BaseURL: "https://chatgpt.com/backend-api/codex#", Transport: transport,
+			TokenProvider: oauth.NewStaticTokenProvider(&oauth.OAuthCredentials{AccessToken: "test-token"}),
+		})
+		require.NoError(t, err)
+		for _, inbound := range []*responses.InboundTransformer{responses.NewInboundTransformer(), responses.NewWebSocketInboundTransformer()} {
+			input := body
+			if inbound.APIFormat() == llm.APIFormatOpenAIResponseWebSocket {
+				input = `{"type":"response.create",` + body[1:]
+			}
+			for target, outbound := range map[string]transformer.Outbound{"responses": standard, "codex": native} {
+				t.Run(inbound.APIFormat().String()+"/"+target+"/"+transport, func(t *testing.T) {
+					req, err := inbound.TransformRequest(t.Context(), &httpclient.Request{Body: []byte(input)})
+					require.NoError(t, err)
+					wire, err := outbound.TransformRequest(t.Context(), req)
+					require.NoError(t, err)
+					if finalizer, ok := outbound.(transformer.TransportRequestFinalizer); ok {
+						wire = finalizer.FinalizeTransportRequest(wire)
+					}
+					require.JSONEq(t, `[{"type":"clock"}]`, gjson.GetBytes(wire.Body, "tools").Raw)
+					require.False(t, gjson.GetBytes(wire.Body, "reasoning.effort").Exists())
+					require.False(t, gjson.GetBytes(wire.Body, "background").Exists())
+					require.Equal(t, "24h", gjson.GetBytes(wire.Body, "reasoning.experimental.persistent.deadline").String())
+				})
+			}
+		}
+	}
+}
+
+func TestResponsesPersistentReasoningIsolation(t *testing.T) {
+	inbound := responses.NewInboundTransformer()
+	outbound, err := responses.NewOutboundTransformer("https://example.invalid", "test-key")
+	require.NoError(t, err)
+	// An explicit persistent configuration survives a clone even without other provider extensions.
+	req, err := inbound.TransformRequest(t.Context(), &httpclient.Request{Body: []byte(`{"model":"test","input":"verify","reasoning":{"experimental":{"persistent":{"deadline":"24h","future":true}}}}`)})
+	require.NoError(t, err)
+	require.NotNil(t, req.ProviderExtensions)
+	original := req.ProviderExtensions
+	req.ProviderExtensions = llm.CloneProviderExtensions(original)
+	clear(original.OpenAIResponses.Request.ReasoningPersistent)
+	wire, err := outbound.TransformRequest(t.Context(), req)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"experimental":{"persistent":{"deadline":"24h","future":true}}}`, gjson.GetBytes(wire.Body, "reasoning").Raw)
+	require.False(t, gjson.GetBytes(wire.Body, "tools").Exists())
+
+	req, err = inbound.TransformRequest(t.Context(), &httpclient.Request{Body: []byte(`{"model":"test","input":"verify","reasoning":{"effort":"max"}}`)})
+	require.NoError(t, err)
+	wire, err = outbound.TransformRequest(t.Context(), req)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"effort":"max"}`, gjson.GetBytes(wire.Body, "reasoning").Raw)
+}
 
 func TestResponsesProtocolCharacterization(t *testing.T) {
 	// Given: the existing HTTP transformer and a synthetic client body.
